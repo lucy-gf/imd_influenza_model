@@ -31,7 +31,21 @@ source(file.path('scripts','setup','base_functions.R'))
 source(file.path('scripts','seir_model.R'))
 source(file.path('scripts','dummy_mcmc','mcmc_functions.R'))
 
+# for(i in 1:10){
+#   day <- if(i %in% c(3,6)){24}else{25}
+#   df <- readRDS(paste0("output/data/0_100_1000/mcmc_samples_INDEX3_CHAIN",i,
+#                        "_0_100_1000_2026-11-",day,"_110100.rds"))
+#   for(k in 1:3){
+#     df[[k]] <- df[[k]][1:500,]
+#   }
+#   write_rds(df, paste0("output/data/0_100_500/mcmc_samples_INDEX3_CHAIN",i,
+#                  "_0_100_500_2026-11-25_110100.rds"))
+# }
+
 set.seed(60)
+
+# manually set for now since flagging introduced
+in_string <- '0_100_500_110000'
 
 #### LOAD DATA ####
 
@@ -146,11 +160,13 @@ read_and_get_samples <- function(i,
     samp <- data.table(dat[[k]])
     
     # if in 2025/26, add blank parameters
-    if(ncol(samp) == 27){
-      samp <- cbind(samp[, 1:17], 
-                    matrix(0, ncol = 17, nrow = nrow(samp)),
-                    samp[, 18:27])
-      colnames(samp) <- c(paste0('par ', 1:38), colnames(samp)[39:44])
+    if(i == 3){
+      NC <- ncol(samp)
+      NP <- NC - 6
+      samp <- cbind(samp[, 1:NP], 
+                    matrix(0, ncol = NP, nrow = nrow(samp)),
+                    samp[, (NP + 1):NC])
+      colnames(samp) <- c(paste0('par ', 1:(2*NP)), colnames(samp)[(2*NP + 1):ncol(samp)])
     }
     
     samp[, job := chain_job]
@@ -222,9 +238,6 @@ read_and_get_samples <- function(i,
 
 # load most recently run settings (burn in, thinning, samples)
 
-# manually set for now since flagging introduced
-in_string <- '0_100_1500_111111'
-
 output_details_file <- readRDS(gsub('.rds', paste0('_', in_string,'.rds'), .args[9]))
 number_str <- output_details_file$x[1]
 run_date <- output_details_file$date
@@ -234,7 +247,7 @@ if(merge_flag){
   merging_run <- output_details_file$previous_pars
 }
 
-saving_vector_str <- '111111'#paste(output_details_file$saving_vector,collapse='')
+saving_vector_str <- paste(output_details_file$saving_vector,collapse='')
 
 message('\n------------\nDate run: ',as.character(run_date),'\n------------',sep='')
 message('\n------------\nSettings: ',number_str,'\n------------\n',sep='')
@@ -282,7 +295,7 @@ if(WAS_HPC){
     }
   }
   
-  mcmc_samples[, c('LP','LPr') := NULL]
+  # mcmc_samples[, c('LP','LPr') := NULL]
   
 }else{
   
@@ -320,12 +333,17 @@ epid_pars <- epid_pars %>% left_join(pf, by = 'joining_name') %>%
   mutate(fitted = case_when(is.na(fitted) ~ F, T ~ fitted))
 
 true_unfitted_pars <- epid_pars %>% filter(!fitted, name != 'Reff') %>% 
-  select(epidemic, season, year, subtype, epidemic_of_season, joining_name, value) %>%
+  select(epidemic, joining_name, value) %>% unique() %>% 
   pivot_wider(names_from = joining_name, values_from = value) 
 
 if(! (1 %in% unique(mcmc_samples$epidemic) | 
    2 %in% unique(mcmc_samples$epidemic))){
   true_unfitted_pars <- true_unfitted_pars %>% select(!contains('_epid_2'))
+}
+
+if(output_details_file$risk_ratios_fixed){
+  true_unfitted_pars <- true_unfitted_pars %>% 
+    select(!contains('_high'))
 }
 
 ##
@@ -343,7 +361,7 @@ posterior_cols <- if(1 %in% unique(mcmc_samples$epidemic) |
         fitted_pars_imd)
     }
 
-admin_cols <- c('likelihood',
+admin_cols <- c('logposterior', 'loglikelihood', 'logprior',
                 'gp_likelihood', 'hospital_likelihood', 'subtype_likelihood',
                 'job', 'chain', 'iteration', 'epidemic')
 colnames(mcmc_samples) <- c(posterior_cols,
@@ -360,9 +378,9 @@ n_samples <- (max(mcmc_samples$iteration) - burn_in)/thinning_value
 ## print acceptance rates
 for(epid in unique(mcmc_samples$epidemic)){
   filt <- mcmc_samples[epidemic == epid,]
-  accept_rate <- n_distinct(filt$likelihood)/nrow(filt)
+  accept_rate <- n_distinct(filt$logposterior)/nrow(filt)
   filt_burned <- filt[iteration > 0.8*max(filt$iteration),]
-  accept_rate_burned <- n_distinct(filt_burned$likelihood)/nrow(filt_burned)
+  accept_rate_burned <- n_distinct(filt_burned$logposterior)/nrow(filt_burned)
   message('Epidemic: ', epid, '\nOverall acceptance rate: ', round(100*accept_rate, 1), 
           '%\nAcceptance rate in last 20% of steps: ', round(100*accept_rate_burned, 1), '%')
 }
@@ -370,9 +388,10 @@ for(epid in unique(mcmc_samples$epidemic)){
 mcmc_samples_filtered <- if(save_all_flag){
   # reduce whole chain by thinning value
   mcmc_samples[iteration %% thinning_value == 0 &
-                 iteration >= burn_in,] 
+                 iteration >= burn_in,]
 }else{
-  copy(mcmc_samples)[, iteration := burn_in + iteration*thinning_value]
+  # manually burn in
+  copy(mcmc_samples)[iteration > 100,][, iteration := burn_in + iteration*thinning_value]
 }
 
 #### ADD Reff #### 
@@ -387,8 +406,6 @@ unique_df <- unique(mcmc_samples_filtered[, ..posterior_cols])
 
 pb <- txtProgressBar(min = 1, max = nrow(unique_df), style = 3)
 
-RVACC <- c()
-
 for(i in 1:nrow(unique_df)){
   
   row <- unique_df[i, ]
@@ -400,14 +417,6 @@ for(i in 1:nrow(unique_df)){
                 inf_period = known_pars$epid_periods[2],
                 beta_in = row$transmissibility_epid_1,
                 cm_in = cm)
-  
-  RVACC <- c(RVACC, R0_func(susceptibility = fcn_assign_ages((1-0.248)*row$children_susceptibility_epid_1,
-                                           (1-0.14)*row$adults_susceptibility_epid_1,
-                                           (1-0.225)*row$older_adults_susceptibility_epid_1,
-                                           age_labels),
-          inf_period = known_pars$epid_periods[2],
-          beta_in = row$transmissibility_epid_1,
-          cm_in = cm))
   
   mcmc_samples_filtered[transmissibility_epid_1 == row$transmissibility_epid_1 &
                           children_susceptibility_epid_1 == row$children_susceptibility_epid_1 & 
@@ -439,9 +448,6 @@ for(i in 1:nrow(unique_df)){
 }
 close(pb)
 
-## approximate R after accounting for effective vaccination
-hist(RVACC)
-
 posterior_cols <- c(posterior_cols, 'Reff_epid_1', 'Reff_epid_2')
 plotting_cols <- unique(gsub('_epid_1|_epid_2', '', posterior_cols))
 
@@ -452,6 +458,61 @@ mcmc_samples_filtered_burned <- if(save_all_flag){
   copy(mcmc_samples_filtered)
   # mcmc_samples_filtered[iteration > 3e5,] # manually add 100,000 burn in
 }
+
+#### CALCULATE PRIOR DISTRIBUTIONS #### 
+
+{
+subtype_parameter_names <- c('transmissibility',
+                             'children_susceptibility','adults_susceptibility','older_adults_susceptibility',
+                             'init_infected',
+                             'primary_care_rate_children_low','primary_care_rate_adults_low','primary_care_rate_older_adults_low',
+                             'primary_care_rate_children_high','primary_care_rate_adults_high','primary_care_rate_older_adults_high',
+                             'secondary_care_rate_children_low','secondary_care_rate_adults_low','secondary_care_rate_older_adults_low',
+                             'secondary_care_rate_children_high','secondary_care_rate_adults_high','secondary_care_rate_older_adults_high')
+imd_spline_names <- c('imd_spline_primary_1','imd_spline_primary_2','imd_spline_secondary_1','imd_spline_secondary_2')
+
+# if risk ratios are fixed, only 3 parameters to fit for each
+RISK_RATIOS_FIXED <- output_details_file$risk_ratios_fixed
+N_IGPR_VARS <- N_IHR_VARS <- ifelse(RISK_RATIOS_FIXED, 3, 6)
+if(RISK_RATIOS_FIXED){
+  subtype_parameter_names <- subtype_parameter_names[!grepl('_high', subtype_parameter_names)]
+}
+
+names <- c(subtype_parameter_names, imd_spline_names)
+parameters_to_fit <- rep(T, length(names))
+names(parameters_to_fit) <- names
+
+vaccinated_data_seasonal <- known_pars$vaccinated_data
+vaccinated_data_seasonal$age_grp <- factor(vaccinated_data_seasonal$age_grp, levels = age_labels)
+vaccinated_data_seasonal <- vaccinated_data_seasonal %>% 
+  # filter(start_of_season == year_i) %>%  # TODO Make year-specific 
+  arrange(start_of_season, subtype, desc(risk_level), imd_quintile, age_grp)
+vaccinated_data_seasonal_no_rep <- vaccinated_data_seasonal %>% 
+  filter(subtype == vaccinated_data_seasonal$subtype[1])
+
+## should be ordered by IMD then age
+if(vaccinated_data_seasonal$imd_quintile[2] != 1){warning('vaccinated_data_seasonal in wrong order')}
+if(vaccinated_data_seasonal$age_grp[2] != age_labels[2]){warning('vaccinated_data_seasonal in wrong order')}
+
+demography <- vaccinated_data_seasonal_no_rep %>% 
+  mutate(population = pop) %>% 
+  select(age_grp, imd_quintile, risk_level, population, risk_proportion) %>% 
+  arrange(desc(risk_level), imd_quintile, age_grp)
+
+est_attack_rate <- 0.15
+est_health_ratios <- surveillance_data %>% 
+  left_join(known_pars$proportion_observed,
+            by = c('age_grp','imd_quintile','risk_level')) %>% 
+  group_by(index) %>% 
+  summarise(primary = sum(primary_care/OS_COVERAGE),
+            secondary = sum(secondary_care/OS_COVERAGE)) %>% 
+  mutate(pop = sum(demography$population)) %>% 
+  group_by(index) %>% 
+  summarise(prim = sum(primary/(pop*est_attack_rate)),
+            sec = sum(secondary/(pop*est_attack_rate)))
+}
+
+priors_d <- make_priors()
 
 #### PLOT TRACE #### 
 
@@ -464,10 +525,13 @@ map(.x = 1:length(traces_filtered), .f = ~{
 })
 nrow_tf <- ifelse(saving_vector_str=='111111',6,3)
 tf <- patchwork::wrap_plots(traces_filtered, nrow = nrow_tf) 
-width_saver <- 10 + 10*n_distinct(mcmc_samples_filtered_burned$epidemic)
+width_saver <- 4*n_distinct(mcmc_samples_filtered_burned$epidemic)*ceiling(length(tf)/nrow_tf)
+height_saver <- 5*nrow_tf
 ggsave(filename = gsub('data/mcmc_posteriors.rds',figure_filename('fitted_filtered_traces'),.args[length(.args)]), 
        plot = tf,
-       width = width_saver, height = 22)
+       width = width_saver, height = height_saver)
+
+#### PLOT LOG-LIKELIHOOD #### 
 
 message('Plotting log-likelihood')
 true_log_likelihood <- data.frame()
@@ -475,9 +539,37 @@ for(i in 1:3){
   true_log_likelihood <- rbind(true_log_likelihood,
         data.frame(epidemic = i,
                    true_llikelihood = read_csv(paste0('output/data/true_llikelihood_', i, '.csv'))[1,1]))}
-log_likelihood_plot <- plot_trace('likelihood'); suppressWarnings(log_likelihood_plot)
+log_likelihood_plot <- plot_trace('logposterior'); suppressWarnings(log_likelihood_plot)
 ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('fitted_likelihood'),.args[length(.args)]), 
        width = 12, height = 16)
+
+## COVERAGE TABLE ##
+
+interval_width <- 0.95
+
+coverage_tab <- mcmc_samples_filtered_burned %>% 
+  select(!c(job,chain,iteration)) %>% select(!contains('log')) %>% select(!contains('likelihood')) %>% 
+  pivot_longer(!epidemic) %>% drop_na() %>% 
+  filter(name %in% posterior_cols) %>% 
+  group_by(epidemic, name) %>% summarise(lower = quantile(value, (1-interval_width)/2),
+                                         upper = quantile(value, 1 - (1-interval_width)/2),
+                                         median_posterior = quantile(value, 0.5)) %>% 
+  left_join(epid_pars %>% rename(true_value = value) %>% 
+            select(epidemic, joining_name, true_value) %>% 
+              rename(name = joining_name), by = c('epidemic','name')) %>% 
+  ungroup() %>% 
+  mutate(in_interval = ((true_value >= lower) & (true_value <= upper))) %>% drop_na() %>% 
+  mutate(epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name)))) %>% 
+  left_join(subtype_seasons, by = c('epidemic','epidemic_of_season')) %>% 
+  mutate(name = gsub('_1|_2','',name), interval = paste0('(',round(lower,3), ', ', round(upper,3),')'),
+         median_posterior = round(median_posterior, 3)) %>% 
+  select(season, subtype, name, true_value, median_posterior, interval, in_interval) %>% 
+  arrange(season, subtype, name)
+
+write_csv(coverage_tab, 
+          gsub('.rds','_coverage.csv',.args[length(.args)]))
+
+## PLOT RISK RATIOS ##
 
 if(!output_details_file$risk_ratios_fixed){
   
@@ -517,10 +609,16 @@ if(!output_details_file$risk_ratios_fixed){
 }
 
 #### PLOT DENSITY #### 
-# message('Plotting densities')
-# densities <- map(.x = plotting_cols, .f = plot_density)
-# patchwork::wrap_plots(densities, nrow = 6)
-# ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('fitted_densities'),.args[length(.args)]), width = 30, height = 14)
+message('Plotting densities')
+densities <- map(.x = plotting_cols, .f = plot_density)
+nrow_tf <- ifelse(saving_vector_str=='111111',6,3)
+patchwork::wrap_plots(densities, nrow = nrow_tf)
+ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('fitted_densities'),.args[length(.args)]), width = 30, height = 14)
+
+densities_2 <- map(.x = plotting_cols, .f = plot_density_2)
+nrow_tf <- ifelse(saving_vector_str=='111111',6,3)
+patchwork::wrap_plots(densities_2, nrow = nrow_tf)
+ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('fitted_densities_2'),.args[length(.args)]), width = 30, height = 14)
 
 if(F){
 ## PAIRWISE PLOTS
@@ -568,7 +666,9 @@ ggsave(filename = gsub('data/mcmc_posteriors.rds',figure_filename('fitted_pairwi
 write_rds(mcmc_samples_filtered_burned, gsub('.rds',
                                              paste0('_',saving_vector_str,'.rds'),
                                              .args[length(.args)]))
-
+write_csv(data.table(saving_vector_str), 
+          gsub('mcmc_posteriors.rds',
+               'saving_vec.csv',.args[length(.args)]))
 
 
 

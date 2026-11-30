@@ -320,6 +320,9 @@ if(PREVIOUS_PARS){
 
 #### SAVE TRUE LOG_LIKELIHOOD ####
 
+pars_to_fit_ALL_TRUE <- rep(T, length(pars_to_fit))
+names(pars_to_fit_ALL_TRUE) <- names(pars_to_fit)
+
 true_log_likelihood <- run_mcmc_inference(
   demography_input = demography,
   vaccinated_input = vaccinated_data_seasonal,
@@ -331,7 +334,7 @@ true_log_likelihood <- run_mcmc_inference(
   care_delays = delays,
   initial_parameters = mcmc_true_values$value,
   save_all = save_all_flag,
-  parameters_to_fit = pars_to_fit,
+  parameters_to_fit = pars_to_fit_ALL_TRUE,
   true_values = true_values_in,
   n_samples = n_samples,
   nburn = burn_in,
@@ -346,6 +349,31 @@ write_csv(data.frame(true_log_likelihood),
           paste0('output/data/true_llikelihood_', i, '.csv'))
 
 ###########################################################################################
+
+## set pars for testing 
+
+if(F){
+  demography_input = demography
+  vaccinated_input = vaccinated_data_seasonal
+  subtype_season = subtype_seasons %>% filter(season == season_i)
+  cm_input = pc_cm
+  epidemic_to_fit = surveillance_data %>% filter(index == i)
+  epid_periods = known_pars$epid_periods
+  coverage_rates = known_pars$proportion_observed
+  care_delays = delays
+  initial_parameters = initial_parameters_in
+  save_all = save_all_flag
+  parameters_to_fit = pars_to_fit
+  true_values = true_values_in
+  n_samples = n_samples
+  nburn = burn_in
+  thinning = thinning_value
+  n_chains = 1
+  txt_output = paste0(i, '_', chain)
+  manual_print_mod = 1000
+  n_cores = 1
+  return_pars_llikelihood = F 
+}
 
 #### RUN MCMC ####
 

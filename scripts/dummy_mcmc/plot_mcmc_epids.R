@@ -34,7 +34,7 @@ source(file.path('scripts','dummy_mcmc','mcmc_functions.R'))
 set.seed(60)
 
 figure_filename <- function(string){
-  paste0('figures/dummy_mcmc/epidemics/',string,'.png')
+  paste0('figures/dummy_mcmc/epidemics/',string,'_',saving_vector_str,'.png')
 }
 
 #### LOAD DATA ####
@@ -161,29 +161,38 @@ par_name_df <- epid_pars %>%
   rename(variable = joining_name)
 
 #### LOAD IN MCMC POSTERIOR DATA ####
-
-mcmc_samples_filtered_burned <- data.table(readRDS(.args[9]))
-
-## manual burn in 
-mcmc_samples_filtered_burned <- mcmc_samples_filtered_burned[iteration >= 0.8*max(iteration)]
+saving_vector_str <- unname(unlist(read_csv(gsub('mcmc_posteriors.rds','saving_vec.csv',.args[9]))$saving_vector_str))
+mcmc_samples_filtered_burned <- data.table(readRDS(gsub('.rds',paste0('_',saving_vector_str,'.rds'),.args[9])))
 
 # n_samples <- nrow(mcmc_samples_filtered_burned)/nrow(mcmc_samples_filtered_burned %>% select(chain,epidemic) %>% unique())
 mcmc_samples_filtered_burned[, iteration := 1:nrow(.SD), .(chain, epidemic)] # reset iterations
 
-admin_cols <- c('likelihood','gp_likelihood','hospital_likelihood','subtype_likelihood',
+admin_cols <- c('logposterior','loglikelihood','logprior','gp_likelihood','hospital_likelihood','subtype_likelihood',
                 'chain','iteration','epidemic')
 posterior_cols <- colnames(mcmc_samples_filtered_burned)[colnames(mcmc_samples_filtered_burned) %notin% admin_cols]
 
 ## only do for every tenth/hundredth/thousandth epidemic to save time
-mod_val <- if(nrow(mcmc_samples_filtered_burned) > 50000){1000}else{
-  ifelse(nrow(mcmc_samples_filtered_burned) > 10000,100,10)}
-mcmc_samples_f_f <- mcmc_samples_filtered_burned[iteration %% mod_val == 0, ]
+# mod_val <- if(nrow(mcmc_samples_filtered_burned) > 50000){1000}else{
+#   ifelse(nrow(mcmc_samples_filtered_burned) > 10000,100,10)}
+# mcmc_samples_f_f <- mcmc_samples_filtered_burned[iteration %% mod_val == 0, ]
+
+## run for final 10 posterior sets (of each job & chain)
+iters_uniq <- unique(mcmc_samples_filtered_burned$iteration)
+n_iters_uniq <- length(iters_uniq)
+iters_select <- iters_uniq[(n_iters_uniq - 9):n_iters_uniq]
+mcmc_samples_f_f <- mcmc_samples_filtered_burned[iteration %in% iters_select, ]
 
 # make unique IDs across multiple seasons
 mcmc_samples_f_f[, chain_it_id := paste0(chain, '_', iteration)]
 mcmc_samples_f_f[, c('chain','iteration') := NULL]
 
-admin_cols <- c('likelihood','chain_it_id','epidemic')
+admin_cols <- c('logposterior','loglikelihood','logprior','chain_it_id','epidemic')
+
+# remove high risk if this wasn't fitted
+RISK_RATIOS_FIXED <- 1 - any(grepl('high',colnames(mcmc_samples_f_f)))
+if(RISK_RATIOS_FIXED){
+  par_name_df <- par_name_df %>% filter(!grepl('high',name))
+}
 
 # removing any subtype-seasons which don't align with true data
 # (i.e. don't care about epidemic 2 in 2025)
@@ -194,12 +203,14 @@ post_long <- melt.data.table(mcmc_samples_f_f,
 
 # make wide again
 post_wide <- dcast.data.table(post_long,
-                              likelihood + chain_it_id + epidemic + season + year + subtype ~ name, value.var = 'value')
+                              logposterior + loglikelihood + logprior + chain_it_id + 
+                                epidemic + season + year + subtype ~ name, value.var = 'value')
 
-# scale down by 2/3 as a third of the rows describe IMD splines (not individual epidemics)
-cat('\nRunning fitted epidemics (', nrow(post_wide)*2/3, ' total): ', sep = '')
+cat('\nRunning fitted epidemics (', nrow(post_wide), ' total): ', sep = '')
 
-fitted_epidemics <- data.table()
+#### RUN EPIDEMICS ####
+
+fitted_epidemics <- list()
 
 for(season_i in unique(post_long$season)){ 
   
@@ -269,14 +280,11 @@ for(season_i in unique(post_long$season)){
       
       time_series[, epidemic := data$epidemic]
       
-      data_join <- data[, c('likelihood','chain_it_id','epidemic','season','year','subtype')]
+      select_data_cols <- c(admin_cols,'season','year','subtype')
+      data_join <- data[, ..select_data_cols]
       time_series <- time_series[data_join, on = 'epidemic']
       
-      fitted_epidemics <- rbind(
-        fitted_epidemics,
-        time_series
-        
-      )
+      fitted_epidemics[[season_i]][[subtype_i]][[i]] <- time_series
       
       if(i %% 10 == 0){cat(i, ', ', sep = '')}
       
@@ -285,9 +293,19 @@ for(season_i in unique(post_long$season)){
   
 }
 
+fitted_epidemics_rbind <- data.table()
+for(i in 1:length(fitted_epidemics)){
+  for(k in 1:length(fitted_epidemics[[i]])){
+    
+    fitted_epidemics_rbind <- rbind(fitted_epidemics_rbind,
+                                    rbindlist(fitted_epidemics[[i]][[k]]))
+    
+  }
+}
+
 #### IHRs AND IGPRs ####
 
-## need to turn spline posteriors into actual rates
+## turning spline posteriors into actual rates
 
 ## column names
 primary_names <- paste0('primary_imd_', 1:5)
@@ -334,91 +352,102 @@ mcmc_surveillance_rates <- full_join(
 mcmc_surveillance_rates_w <- mcmc_surveillance_rates %>% 
   pivot_wider(names_from = 'care_setting', values_from = value)
 
-#### PLOT HEALTHCARE RATE ASCERTAINMENT #### 
-
 mcmc_surveillance_rates_w$broad_age <- factor(
   mcmc_surveillance_rates_w$broad_age, 
   levels = c('children','adults','older_adults')
 )
-
-hc_rates_fitted <- mcmc_surveillance_rates_w %>% 
-  pivot_longer(c(primary_rate, secondary_rate)) %>% 
-  group_by(season, risk_level, broad_age, imd_quintile, name, epidemic_of_season, subtype) %>% 
-  summarise(median = median(value),
-            l = quantile(value, 0.025),
-            u = quantile(value, 0.975)) %>% 
-  left_join(unknown_pars$care_rates %>% 
-              select(!contains('rel_')) %>% 
-              left_join(broad_ages, by = 'age_grp') %>% 
-              select(!age_grp) %>% unique() %>% 
-              rename(primary_rate = gp_rate,
-                     secondary_rate = hosp_rate) %>% 
-              pivot_longer(c(primary_rate, secondary_rate)) %>% 
-              rename(true_value = value) %>% mutate(imd_quintile = as.factor(imd_quintile)), 
-            by = c('risk_level', 'imd_quintile', 'broad_age', 'name', 'subtype', 'season'))
-
-hc_rates_fitted$broad_age <- factor(
-  hc_rates_fitted$broad_age, 
-  levels = c('children','adults','older_adults')
-)
-
-plot_healthcare_rates <- function(i){
   
-  if(nrow(hc_rates_fitted %>% 
-          filter(subtype == subtype_seasons$subtype[i],
-                 season == subtype_seasons$season[i])) == 0){
-    return()
+#### PLOT HEALTHCARE RATE ASCERTAINMENT #### 
+# only if IHR/IGPR pars are fitted
+if(nrow(mcmc_samples_filtered_burned %>% select(epidemic, contains('imd_spline'), contains('_rate')) %>% unique()) != 3){
+  
+  hc_rates_fitted <- mcmc_surveillance_rates_w %>% 
+    pivot_longer(c(primary_rate, secondary_rate)) %>% 
+    group_by(season, risk_level, broad_age, imd_quintile, name, epidemic_of_season, subtype) %>% 
+    summarise(median = median(value),
+              l = quantile(value, 0.025),
+              u = quantile(value, 0.975)) %>% 
+    left_join(unknown_pars$care_rates %>% 
+                select(!contains('rel_')) %>% 
+                left_join(broad_ages, by = 'age_grp') %>% 
+                select(!age_grp) %>% unique() %>% 
+                rename(primary_rate = gp_rate,
+                       secondary_rate = hosp_rate) %>% 
+                pivot_longer(c(primary_rate, secondary_rate)) %>% 
+                rename(true_value = value) %>% mutate(imd_quintile = as.factor(imd_quintile)), 
+              by = c('risk_level', 'imd_quintile', 'broad_age', 'name', 'subtype', 'season'))
+  
+  hc_rates_fitted$broad_age <- factor(
+    hc_rates_fitted$broad_age, 
+    levels = c('children','adults','older_adults')
+  )
+  
+  plot_healthcare_rates <- function(i){
+    
+    if(nrow(hc_rates_fitted %>% 
+            filter(subtype == subtype_seasons$subtype[i],
+                   season == subtype_seasons$season[i])) == 0){
+      return()
+    }
+    
+    hc_rates_fitted %>% 
+      filter(subtype == subtype_seasons$subtype[i],
+             season == subtype_seasons$season[i]) %>% 
+      mutate(name = gsub('_rate', ' care', name),
+             risk_level = paste0(risk_level, ' risk'),
+             faceting_var = paste0(risk_level, ', ', name)) %>% 
+      ggplot(aes(x = broad_age, group = imd_quintile, col = imd_quintile)) + 
+      geom_errorbar(aes(ymin = l, ymax = u), width = 0.4,
+                    position = position_dodge(width = 0.4), alpha=1) +
+      geom_point(aes(y = median), #shape = 1, 
+                 position = position_dodge(width = 0.4)) +
+      geom_point(aes(y = true_value), shape = 4, size = 3, 
+                 position = position_dodge(width = 0.4), stroke = 0.8) +
+      theme_lg() +
+      scale_color_manual(values = imd_quintile_colors) + 
+      facet_wrap(faceting_var ~ ., scales = 'free', ncol = 2) + 
+      # theme(legend.position = 'none') +
+      scale_y_continuous(labels = scales::percent, limits = c(0,NA)) +
+      labs(x = '', y = 'Healthcare attendance upon infection',
+           color = 'IMD quintile',
+           title = paste0(subtype_seasons$subtype[i], ', ', subtype_seasons$season[i]))
+    
   }
   
-  hc_rates_fitted %>% 
-    filter(subtype == subtype_seasons$subtype[i],
-           season == subtype_seasons$season[i]) %>% 
-    mutate(name = gsub('_rate', ' care', name),
-           risk_level = paste0(risk_level, ' risk'),
-           faceting_var = paste0(risk_level, ', ', name)) %>% 
-    ggplot(aes(x = broad_age, group = imd_quintile, col = imd_quintile)) + 
-    geom_errorbar(aes(ymin = l, ymax = u), width = 0.4,
-                  position = position_dodge(width = 0.4), alpha=1) +
-    geom_point(aes(y = median), #shape = 1, 
-               position = position_dodge(width = 0.4)) +
-    geom_point(aes(y = true_value), shape = 4, size = 3, 
-               position = position_dodge(width = 0.4), stroke = 0.8) +
-    theme_lg() +
-    scale_color_manual(values = imd_quintile_colors) + 
-    facet_wrap(faceting_var ~ ., scales = 'free', ncol = 2) + 
-    # theme(legend.position = 'none') +
-    scale_y_continuous(labels = scales::percent, limits = c(0,NA)) +
-    labs(x = '', y = 'Healthcare attendance upon infection',
-         color = 'IMD quintile',
-         title = paste0(subtype_seasons$subtype[i], ', ', subtype_seasons$season[i]))
+  # filter to only the subtype-seasons which ran
+  subtype_seasons_to_plot_vec <- unique((hc_rates_fitted %>% mutate(ss = paste0(season,'_',subtype)))$ss)
+  subtype_seasons_to_plot <- subtype_seasons %>% ungroup() %>% 
+    mutate(ss = paste0(season,'_',subtype)) %>% 
+    mutate(rowid = 1:nrow(subtype_seasons),
+           plot = ss %in% subtype_seasons_to_plot_vec)
   
+  hc_plots <- map(.x = subtype_seasons_to_plot$rowid[subtype_seasons_to_plot$plot],
+                  .f = plot_healthcare_rates)
+  
+  patchwork::wrap_plots(hc_plots) + plot_layout(guides = 'collect')
+  ggsave(gsub('data/posterior_epidemics.rds',figure_filename('healthcare_attendance'),.args[length(.args)]),
+         width = 22, height = 15)
 }
 
-# filter to only the subtype-seasons which ran
-subtype_seasons_to_plot_vec <- unique((hc_rates_fitted %>% mutate(ss = paste0(season,'_',subtype)))$ss)
-subtype_seasons_to_plot <- subtype_seasons %>% ungroup() %>% 
-  mutate(ss = paste0(season,'_',subtype)) %>% 
-  mutate(rowid = 1:nrow(subtype_seasons),
-         plot = ss %in% subtype_seasons_to_plot_vec)
+## add in start_date
+rle_yr <- rle(fitted_epidemics_rbind$year)
+dates_vec <- c()
+for(yr in 1:length(rle_yr$values)){
+  dates_vec <- c(
+    dates_vec,
+    rep(as.Date(paste0('01-09-', rle_yr$values[yr]), format = '%d-%m-%Y'), rle_yr$lengths[yr]) + 
+      fitted_epidemics_rbind[year == rle_yr$values[yr]]$t
+  )
+}
 
-hc_plots <- map(.x = subtype_seasons_to_plot$rowid[subtype_seasons_to_plot$plot],
-                .f = plot_healthcare_rates)
-
-patchwork::wrap_plots(hc_plots) + plot_layout(guides = 'collect')
-ggsave(gsub('data/posterior_epidemics.rds',figure_filename('healthcare_attendance'),.args[length(.args)]),
-       width = 22, height = 15)
-
-## add in start_date, reporting rates
-fitted_epidemics[, start_of_epidemic := as.Date(paste0('01-09-', year), format = '%d-%m-%Y')]
-fitted_epidemics[, date := start_of_epidemic + t] ## add date
-fitted_epidemics[, c('t','start_of_epidemic') := NULL]
+fitted_epidemics_rbind[, date := dates_vec] ## add date
 
 ## OPTIONAL:
 ## weekly attack rate by risk group for each bootstrap 
 if(F){
   ar_vars <- c('age_grp','imd_quintile','risk_level')
   
-  fitted_epidemics %>% 
+  fitted_epidemics_rbind %>% 
     group_by(chain_it_id, date, !!!syms(ar_vars)) %>% 
     summarise(infections = sum(infections)) %>% 
     left_join(vaccinated_data %>% select(!!!syms(ar_vars), pop) %>% unique() %>% 
@@ -436,7 +465,7 @@ if(F){
     ylim(c(0.99, 1.01)) + ylab('Attack rate (high risk / low risk)') + 
     theme_bw() 
   
-  fitted_epidemics %>% 
+  fitted_epidemics_rbind %>% 
     group_by(chain_it_id, date, !!!syms(ar_vars)) %>% 
     summarise(infections = sum(infections)) %>% 
     left_join(vaccinated_data %>% select(!!!syms(ar_vars), pop) %>% unique() %>% 
@@ -452,15 +481,15 @@ if(F){
     facet_wrap(age_grp ~ ., scales = 'fixed') + ylab('Attack rate (high risk / low risk)') + 
     theme_bw() 
   
-  fitted_epidemics %>% 
+  fitted_epidemics_rbind %>% 
     group_by(chain_it_id, date, !!!syms(ar_vars)) %>% 
     summarise(infections = sum(infections)) %>% 
     left_join(vaccinated_data %>% select(!!!syms(ar_vars), pop) %>% unique() %>% 
                 mutate(imd_quintile = factor(imd_quintile)),
               by = ar_vars) %>% 
-    left_join(data.frame(age_grp = unique(fitted_epidemics$age_grp), 
+    left_join(data.frame(age_grp = unique(fitted_epidemics_rbind$age_grp), 
                          broad_age = fcn_assign_ages('children','adult','older_adults',
-                                                     unique(fitted_epidemics$age_grp))), by = 'age_grp') %>% 
+                                                     unique(fitted_epidemics_rbind$age_grp))), by = 'age_grp') %>% 
     group_by(chain_it_id, date, risk_level, broad_age) %>% summarise(infections = sum(infections),
                                                                      pop = sum(pop)) %>% 
     mutate(attack_rate = 100000*infections/pop) %>% select(!c(infections,pop)) %>% 
@@ -472,9 +501,13 @@ if(F){
     theme_bw() 
 }
 
-# aggregate week
-fitted_epidemics[, date := last_monday(date)]
-fitted_epidemics_agg <- fitted_epidemics[, .(infections = ceiling(sum(infections))),
+# aggregate week - turn all weeks into mondays
+weeks_to_monday <- data.table(date = unique(fitted_epidemics_rbind$date))
+weeks_to_monday[, date_m := last_monday(date)]
+fitted_epidemics_rbind <- fitted_epidemics_rbind[weeks_to_monday, on = 'date'][,date := NULL]
+setnames(fitted_epidemics_rbind,'date_m','date')
+
+fitted_epidemics_agg <- fitted_epidemics_rbind[, .(infections = ceiling(sum(infections))),
                                          by = .(date, epidemic, chain_it_id, age_grp, imd_quintile, risk_level,
                                                 subtype, vaccinated)]
 
@@ -482,7 +515,7 @@ fitted_epidemics_surv <- copy(fitted_epidemics_agg) ## copy for surveillance dat
 
 ## sum over subtypes
 fitted_epidemics_agg[, c('vaccinated', 'epidemic') := NULL]
-fitted_epidemics_agg <- fitted_epidemics[, .(infections = sum(infections)),
+fitted_epidemics_agg <- fitted_epidemics_rbind[, .(infections = sum(infections)),
                                          by = .(chain_it_id, date, age_grp, imd_quintile, risk_level)]
 fitted_epidemics_agg[, chain_it_id := NULL]
 
@@ -588,6 +621,18 @@ fitted_and_obs %>% group_by(age_grp, imd_quintile) %>%
 
 #### SUBTYPE PROPORTIONS ####
 
+fitted_epidemics_surv %>% 
+  group_by(date, subtype, chain_it_id) %>%
+  summarise(infections = sum(infections)) %>% 
+  group_by(date, subtype) %>% summarise(mean_infections = mean(infections)) %>% 
+  ggplot() + 
+  geom_bar(aes(date, mean_infections/1e6, fill = subtype),
+           position = 'stack', stat = 'identity', width = 7) +
+  theme_lg() + scale_fill_manual(values = subtype_colors) + 
+  labs(x='',y='Infections (millions)',fill='')
+ggsave(gsub('data/posterior_epidemics.rds',figure_filename('subtype_barchart'),.args[length(.args)]),
+       width = 16, height = 8)
+
 epids_subtype <- copy(fitted_epidemics_surv)
 
 ## sum over subtypes
@@ -665,6 +710,8 @@ ggsave(gsub('data/posterior_epidemics.rds',figure_filename('subtype_proportions'
 
 #### FITTED SURVEILLANCE DATA ####
 
+## TODO This is not updated for risk_ratios_fixed (i.e. scaling up high risk IGPR/IHR)
+
 fitted_surv_dat <- fitted_epidemics_surv %>% 
   left_join(broad_ages, by = 'age_grp') %>% 
   left_join(mcmc_surveillance_rates_w,
@@ -674,7 +721,7 @@ fitted_surv_dat <- fitted_epidemics_surv %>%
   left_join(vaccinated_data %>% 
               select(age_grp, imd_quintile, risk_level, start_of_season, 
                      subtype, VE_INF, VE_HOSP) %>% 
-              mutate(epidemic = start_of_season - year(fitted_epidemics$date[1]) + 1,
+              mutate(epidemic = start_of_season - year(fitted_epidemics_rbind$date[1]) + 1,
                      imd_quintile = as.factor(imd_quintile)),
             by = c('age_grp','imd_quintile','risk_level','epidemic','subtype')) %>% 
   # scale down IHR for ineffectively vaccinated infections

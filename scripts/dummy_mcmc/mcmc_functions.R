@@ -725,6 +725,8 @@ run_mcmc_inference <- function(
     # Normal prior on spline parameters
     lprob <- lprob + sum(dnorm(imd_reporting_pars, mean = imd_mean, sd = imd_sd, log = TRUE))
     
+    lprob <- unname(lprob)
+    
     return(lprob)
   }
   
@@ -737,7 +739,7 @@ run_mcmc_inference <- function(
   # set up priors and lower/upper bounds
   {
   # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
-    beta_constrainer <- 500 #200
+  beta_constrainer <- 500 #200
   prim_beta  <- if(primary_fitted){
     beta_pars(initial_parameters[which(grepl('primary_care',names(parameters_to_fit)[parameters_to_fit]))[1]], beta_constrainer)
     }else{
@@ -980,7 +982,7 @@ run_mcmc_inference <- function(
   )
   
   if(return_pars_llikelihood){
-    return(llikelihood(initial_parameters))
+    return(llikelihood(initial_parameters) + llprior(initial_parameters))
   }
   
   out <- runMCMC(bayesianSetup = bayesianSetup, sampler = 'DEzs', settings = settings)
@@ -1024,86 +1026,152 @@ run_mcmc_inference <- function(
   
 }
 
+## FUNCTION TO MAKE PRIORS ##
+
+make_priors <- function(){
+  
+  parameters_to_fit_fcn <- parameters_to_fit
+  parameters_to_fit_fcn <- c(parameters_to_fit_fcn,T)
+  names(parameters_to_fit_fcn)[length(parameters_to_fit_fcn)] <- 'Reff'
+  
+  # which parameters are being fitted? 
+  trans_fitted <- parameters_to_fit_fcn['transmissibility_epid_1']
+  susc_fitted <- parameters_to_fit_fcn['children_susceptibility_epid_1']
+  init_fitted <- parameters_to_fit_fcn['init_infected_epid_1']
+  primary_fitted <- parameters_to_fit_fcn['primary_care_rate_children_low_epid_1']
+  secondary_fitted <- parameters_to_fit_fcn['secondary_care_rate_children_low_epid_1']
+  imd_splines_fitted <- parameters_to_fit_fcn['imd_spline_primary_1']
+  
+  RISK_RATIOS_FIXED <- !any(grepl('_high', names(parameters_to_fit_fcn)))
+  N_IGPR_VARS <- N_IHR_VARS <- ifelse(RISK_RATIOS_FIXED, 3, 6)
+  
+  # get beta parameters from mean and concentration
+  beta_pars <- function(mean, concentration) {
+    c(a = mean * concentration, b = (1 - mean) * concentration)
+  }
+  
+  for(season in est_health_ratios$index){
+    
+    # set up priors and lower/upper bounds
+    {
+      # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
+      beta_constrainer <- 500 #200
+      prim_beta  <- beta_pars(
+        (est_health_ratios %>% filter(index == season))$prim,
+        beta_constrainer)
+      sec_beta   <- beta_pars(
+        (est_health_ratios %>% filter(index == season))$sec,
+        beta_constrainer)
+      
+      # Susceptibility beta distributed, mean at 0.5
+      shape1_susc <- 2
+      shape2_susc <- 2
+      # R0 centred at 2 
+      r0_mean <- 2
+      r0_sd   <- 0.4
+      # IMD splines normal around 0
+      imd_mean <- 0
+      imd_sd <- 0.5
+      
+      ## set bounds
+      min_trans <- 0; max_trans <- 1
+      min_susc <- 0; max_susc <- 1
+      min_r0 <- 1; max_r0 <- 4
+      min_log_init_inf <- 0; max_log_init_inf <- 4
+      min_reporting <- 0; max_reporting <- 1
+      min_spline <- -log(5); max_spline <- log(5) # equivalent to IMD ratios at most
+      # 5x higher/lower than each other in IMD 1 vs 3 or IMD 5 vs 3,
+      # which would lead to huge ratios between IMD 1 and IMD 5 at the extremes
+      
+      n_report_per_subtype <- N_IGPR_VARS + N_IHR_VARS
+      
+      ## set up sampler
+      lower_vals <- c(
+        c(min_trans, rep(min_susc, 3), min_log_init_inf,
+          rep(min_reporting, n_report_per_subtype)),
+        rep(min_spline, 4), min_r0
+      )
+      upper_vals <- c(
+        c(max_trans, rep(max_susc, 3), max_log_init_inf,
+          rep(max_reporting, n_report_per_subtype)),
+        rep(max_spline, 4), max_r0
+      )
+    }
+    
+    ## keep only the parameters being fitted
+    # lower_vals <- lower_vals[parameters_to_fit_fcn]
+    # upper_vals <- upper_vals[parameters_to_fit_fcn]
+    
+    n_increment <- 1000
+    
+    values_in <- data.table(
+      variable = rep(names(parameters_to_fit_fcn), each = n_increment),
+      increment = rep(1:n_increment, length(names(parameters_to_fit_fcn))),
+      x = 0,
+      y = 0
+    )
+    
+    for(k in 1:length(parameters_to_fit_fcn)){
+      
+      x_var <- seq(lower_vals[k],
+                   upper_vals[k],
+                   length = n_increment)
+      
+      if(grepl('susceptibility',names(parameters_to_fit_fcn)[k])){
+        y_var <- dbeta(x_var, shape1 = shape1_susc, shape2 = shape2_susc)
+      }
+      if(grepl('Reff',names(parameters_to_fit_fcn)[k])){
+        y_var <- dnorm(x_var, mean = r0_mean, sd = r0_sd)/
+          pnorm(min_r0, mean = r0_mean, sd = r0_sd, lower.tail = FALSE)
+      }
+      if(grepl('transmissibility',names(parameters_to_fit_fcn)[k])){
+        y_var <- 0 # For now leaving as 0 as the prior is on Reff
+      }
+      if(grepl('init_inf',names(parameters_to_fit_fcn)[k])){
+        y_var <- dunif(x_var, min = min_log_init_inf, max = max_log_init_inf)
+      }
+      if(grepl('primary_care',names(parameters_to_fit_fcn)[k])){
+        y_var <- dbeta(x_var, shape1 = prim_beta['a'], shape2 = prim_beta['b'])
+      }
+      if(grepl('secondary_care',names(parameters_to_fit_fcn)[k])){
+        y_var <- dbeta(x_var, shape1 = sec_beta['a'], shape2 = sec_beta['b'])
+      }
+      if(grepl('imd_spline',names(parameters_to_fit_fcn)[k])){
+        y_var <- dnorm(x_var, mean = imd_mean, sd = imd_sd)
+      }
+      
+      values_in[variable == names(parameters_to_fit_fcn)[k],
+                x := x_var]
+      
+      values_in[variable == names(parameters_to_fit_fcn)[k],
+                y := y_var]
+      
+    }
+    
+    values_in[, index := season]
+    
+    values_in_all_seasons <- if(season == est_health_ratios$index[1]){
+      copy(values_in)
+    }else{
+      rbind(values_in_all_seasons,
+            values_in)
+    }
+                                
+    
+  }
+  
+  return(values_in_all_seasons)
+  
+}
 
 ## FUNCTIONS TO PLOT MCMC SAMPLES ##
-
-plot_density <- function(var, filtered = T){
-  
-  data <- if(filtered){mcmc_samples_filtered_burned}else{mcmc_samples_filtered}
-  
-  if(var != 'likelihood'){
-    data <- data %>% select(!likelihood)
-  }
-  
-  var_label <- gsub('_rate_','_rate\n', var)
-  var_label <- gsub('_spline_','_spline\n', var_label)
-  
-  var_label <- if(var=='Reff'){'\nReff (calculated after)'}else{
-    if(var=='init_infected'){'Initial infected (log10)'}else{var_label}
-  }
-  
-  epid_pars_joining <- epid_pars %>% 
-    mutate(true_value = value) %>% 
-    filter(name == var) %>% 
-    select(epidemic, epidemic_of_season, season, subtype, name, true_value)
-  
-  if(!grepl('imd_spline', var)){
-    
-    var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
-    
-    data %>%
-      select(iteration, epidemic, chain, !!!syms(var_column)) %>%
-      pivot_longer(!c(iteration,epidemic,chain)) %>%
-      mutate(epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name))),
-             name = substr(name, 1, nchar(name) - 7)) %>% 
-      left_join(epid_pars_joining, by = c('epidemic','epidemic_of_season','name')) %>% 
-      filter(!is.na(season)) %>% # remove non-real epidemics
-      mutate(true_value_NA = case_when(is.na(true_value) ~ T, 
-                                       T ~ F)) %>% 
-      mutate(true_value = case_when(is.na(true_value) ~ 0, T ~ true_value)) %>% 
-      mutate(epidemic = paste0("Season ", epidemic),
-             subtype_season = paste0(season, ": ", subtype)) %>% 
-      ggplot() +
-        geom_density(aes(x = value, fill = as.factor(chain), group = chain), alpha = 0.4) +
-        geom_vline(aes(xintercept = true_value, alpha = true_value_NA), lty=2) +
-        scale_alpha_manual(values = c(1,0)) +
-        theme_lg() + labs(y = ifelse(var=='R0', 'R0 (calculated after)', var)) +
-        facet_grid(.~subtype_season, scales = 'free') +
-        theme(legend.position = 'none') +
-      labs(y = var_label)
-    
-  }else{
-    
-    epid_pars_joining <- epid_pars_joining %>% 
-      select(!c(subtype, epidemic_of_season)) %>% unique()
-    
-    data %>% select(iteration, epidemic, chain, !!!syms(var)) %>%
-      pivot_longer(!c(iteration,epidemic,chain)) %>%
-      left_join(epid_pars_joining, by = c('epidemic','name')) %>% 
-      filter(!is.na(season)) %>% # remove non-real epidemics
-      mutate(true_value_NA = case_when(is.na(true_value) ~ T, 
-                                       T ~ F)) %>% 
-      mutate(true_value = case_when(is.na(true_value) ~ 0, T ~ true_value)) %>% 
-      mutate(epidemic = paste0("Season ", epidemic)) %>% 
-      ggplot() +
-      geom_density(aes(x = value, fill = as.factor(chain), group = chain), alpha = 0.4) +
-      geom_vline(aes(xintercept = true_value, alpha = true_value_NA), lty=2) +
-      scale_alpha_manual(values = c(1,0)) +
-      theme_lg() + labs(y = ifelse(var=='R0', 'R0 (calculated after)', var)) +
-      facet_grid(.~season, scales = 'free') +
-      theme(legend.position = 'none') +
-      labs(y = var_label)
-    
-  }
-    
-}
 
 plot_trace <- function(var, filtered = F){
   
   data <- if(filtered){mcmc_samples_filtered_burned}else{mcmc_samples_filtered} 
   
-  if(var != 'likelihood'){
-    data <- data %>% select(!likelihood)
+  if(var %notin% c('logposterior','loglikelihood','logprior')){
+    data <- data %>% select(! c(logposterior,loglikelihood,logprior))
   }
   
   var_label <- gsub('_rate_','_rate\n', var)
@@ -1112,7 +1180,7 @@ plot_trace <- function(var, filtered = F){
   var_label <- if(var=='Reff'){'\nReff (calculated after)'}else{
     if(var=='init_infected'){'Initial infected (log10)'}else{var_label}
   }
-  if(var=='likelihood'){var_label <- 'Log-likelihood'}
+  if(var=='logposterior'){var_label <- 'Log-likelihood'}
   
   use_colors <- n_distinct(data$job) <= 10
   
@@ -1121,9 +1189,13 @@ plot_trace <- function(var, filtered = F){
     filter(name == var) %>% 
     select(epidemic, epidemic_of_season, season, subtype, name, true_value)
   
-  if(!grepl('imd_spline|likelihood', var)){
+  if(!grepl('imd_spline|logposterior', var)){
     
     var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
+    
+    ylim_vec <- (priors_d %>% 
+      filter(variable == var))$x
+    ylim_vec <- c(min(ylim_vec), max(ylim_vec))
       
     p <- data %>%
       select(iteration, epidemic, chain, job, !!!syms(var_column)) %>% 
@@ -1139,20 +1211,56 @@ plot_trace <- function(var, filtered = F){
              subtype_season = paste0(season, ": ", subtype)) %>% 
       ggplot() +
       geom_hline(aes(yintercept = true_value, alpha = true_value_NA), lty=2) +
-      scale_alpha_manual(values = c(1,0)) +
+      scale_alpha_manual(values = c(1,0)) + ylim(ylim_vec) + 
       facet_grid(.~subtype_season) +
       theme_lg() + labs(y = var_label) +
       theme(legend.position = 'none') + labs(x = 'Iteration (1000s)')
     
+    # remove seasons unless plotting IGPR/IHR
+    if(grepl('_rate_', var)){
+      
+      prior_plot <- priors_d %>% 
+        filter(variable == var) %>% mutate(facet='prior') %>% 
+        ggplot() +
+        geom_area(aes(x = x, y = y, fill = as.factor(index), 
+                      group = index),
+                  alpha = 0.8) +
+        theme_lg() + coord_flip() + labs(x='',y='') +
+        scale_fill_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
+        scale_color_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
+        facet_grid(.~facet) +
+        theme(axis.title=element_blank(),
+              axis.text=element_blank(),
+              axis.ticks.x=element_blank(),
+              axis.ticks.y=element_blank()) + 
+        theme(legend.position = 'none')
+      
+    }else{
+      
+      prior_plot <- priors_d %>% 
+        select(!index) %>% unique() %>% 
+        filter(variable == var) %>% mutate(facet='prior') %>% 
+        ggplot() +
+        geom_area(aes(x = x, y = y),
+                  fill = '#FFADC6') +
+        theme_lg() + coord_flip() + labs(x='',y='') +
+        facet_grid(.~facet) +
+        theme(axis.title=element_blank(),
+              axis.text=element_blank(),
+              axis.ticks.x=element_blank(),
+              axis.ticks.y=element_blank())
+        
+    }
+    
   }else{
     
-    if(var == 'likelihood'){
+    if(var == 'logposterior'){
       
       epid_pars_joining <- epid_pars %>% 
         select(epidemic, season) %>% unique()
       
       p <- data %>% select(iteration, epidemic, chain, job,
-                           likelihood) %>%
+                           logposterior) %>%
         pivot_longer(!c(iteration,epidemic,chain,job)) %>%
         left_join(epid_pars_joining, by = c('epidemic')) %>% 
         filter(!is.na(season)) %>% # remove non-real epidemics
@@ -1164,7 +1272,7 @@ plot_trace <- function(var, filtered = F){
         theme(legend.position = 'none') + labs(x = 'Iteration (1000s)')
       
       p_filt <- data %>% select(iteration, epidemic, chain, job,
-                           likelihood) %>%
+                                logposterior) %>%
         pivot_longer(!c(iteration,epidemic,chain,job)) %>%
         left_join(epid_pars_joining, by = c('epidemic')) %>% 
         filter(!is.na(season)) %>% # remove non-real epidemics
@@ -1178,12 +1286,25 @@ plot_trace <- function(var, filtered = F){
         #              unique(),
         #              aes(x = iteration/1000, y = true_log_likelihood),
         #            label = 'log-likelihood of\ntrue parameters', hjust=1) +
-        facet_grid(.~season, scales = 'free') +
+        facet_wrap(.~season, scales = 'free', nrow = 1) +
         theme_lg() + labs(y = var_label) + 
         theme(legend.position = 'none') + labs(x = 'Iteration (1000s)')
       
+      ref <- which.max(data$gp_likelihood + data$hospital_likelihood + 
+                         data$subtype_likelihood +
+                         data$logprior)
+      
+      delta <- cbind(iteration = data$iteration, 
+                     epidemic = data$epidemic, 
+                     chain = data$chain,
+                     GP    = data$gp_likelihood     - data$gp_likelihood[ref],
+                     H     = data$hospital_likelihood      - data$hospital_likelihood[ref],
+                     SUB = data$subtype_likelihood,
+                     prior = data$logprior - data$logprior[ref])
+      delta <- data.frame(delta)
+      
       p2 <- data %>% select(iteration, epidemic, chain,
-                      gp_likelihood, hospital_likelihood,
+                      logprior, gp_likelihood, hospital_likelihood,
                       subtype_likelihood) %>%
         pivot_longer(!c(iteration,epidemic,chain)) %>%
         left_join(epid_pars_joining, by = c('epidemic')) %>% 
@@ -1193,19 +1314,47 @@ plot_trace <- function(var, filtered = F){
         summarise(value = mean(value, na.rm = T)) %>% 
         filter(value != -Inf) %>% 
         mutate(name = gsub('_',' ', name)) %>% 
+        group_by(iteration, epidemic, season) %>% mutate(tot_value = sum(value)) %>% 
         ggplot() +
-        geom_bar(aes(iteration/1000, y = value, fill = name),
+        geom_bar(aes(iteration/1000, y = value/tot_value, fill = name),
                  position = 'fill', stat = 'identity', width = 0.5) +
         # geom_line(aes(iteration/1000, y = -value/min(value), 
                       # group = name, lty = name)) +
-        scale_fill_manual(values = c('#157145','#57A773','#9BD1E5')) +
+        scale_fill_manual(values = c('#157145','#57A773','#1C2541','#9BD1E5')) +
         facet_grid(.~season, scales = 'free') +
         theme_minimal() + labs(y = 'Proportion of log-likelihood', fill = '') + 
         scale_x_continuous(expand = expansion(c(0,0))) + 
         scale_y_continuous(expand = expansion(c(0,0))) + 
         # scale_linetype_manual(values = c(2,3,1)) + 
         theme(legend.position = 'bottom') +
-        labs(x = 'Iteration (1000s)'); suppressWarnings(print(p2))
+        labs(x = 'Iteration (1000s)')
+      
+      # p2 <- data %>% select(iteration, epidemic, chain,
+      #                             logprior, gp_likelihood, hospital_likelihood,
+      #                             subtype_likelihood) %>% #delta %>% 
+      #   pivot_longer(!c(iteration,epidemic,chain)) %>%
+      #   left_join(epid_pars_joining, by = c('epidemic')) %>% 
+      #   filter(!is.na(season)) %>% # remove non-real epidemics
+      #   mutate(epidemic = paste0("Season ", epidemic)) %>% 
+      #   group_by(iteration, epidemic, season, name) %>% 
+      #   summarise(value = mean(value, na.rm = T)) %>% 
+      #   filter(value != -Inf) %>% 
+      #   mutate(name = gsub('_',' ', name)) %>% 
+      #   group_by(iteration, epidemic, season) %>% mutate(tot_value = sum(value)) %>% 
+      #   filter(iteration > 20000) %>% 
+      #   ggplot() +
+      #   # geom_bar(aes(iteration/1000, y = value/tot_value, fill = name),
+      #   #          position = 'fill', stat = 'identity', width = 0.5) +
+      #   geom_line(aes(iteration/1000, y = value, group = name, col = name),
+      #             lwd = 0.8) +
+      #   scale_color_manual(values = c('#157145','#57A773','#1C2541','#9BD1E5')) +
+      #   facet_grid(.~season, scales = 'free') +
+      #   theme_minimal() + labs(y = 'Proportion of log-likelihood', col = '') + 
+      #   scale_x_continuous(expand = expansion(c(0,0))) + 
+      #   scale_y_continuous(expand = expansion(c(0,0))) + 
+      #   # scale_linetype_manual(values = c(2,3,1)) + 
+      #   theme(legend.position = 'bottom') +
+      #   labs(x = 'Iteration (1000s)'); suppressWarnings(print(p2))
       
     }else{
       
@@ -1248,31 +1397,195 @@ plot_trace <- function(var, filtered = F){
     
   }
   
-  if(var == 'likelihood'){
+  if(var == 'logposterior'){
     
     p_filt <- p_filt +
       geom_line(aes(x = iteration/1000, y = value, col = as.factor(job), group = chain),
-                alpha = 0.4) + 
-      geom_label(data = data %>% left_join(true_log_likelihood, by = 'epidemic') %>% 
-                   select(iteration, true_log_likelihood) %>% filter(iteration == max(iteration)) %>% 
-                   unique(),
-                 aes(x = iteration/1000, y = true_log_likelihood),
-                 label = 'log-likelihood of\ntrue parameters', hjust=1)
+                alpha = 0.4) #+ 
+      # geom_label(data = data %>% left_join(true_log_likelihood, by = 'epidemic') %>% 
+      #              select(iteration, true_log_likelihood) %>% filter(iteration == max(iteration)) %>% 
+      #              unique(),
+      #            aes(x = iteration/1000, y = true_log_likelihood),
+      #            label = 'log-likelihood of\ntrue parameters', hjust=1)
     
     p + p_filt + suppressWarnings(print(p2)) + plot_layout(nrow = 3)
     
   }else{
-    
-    p
+  
+    p + prior_plot + plot_layout(nrow = 1, widths = c(6,1))
     
   }
   
 }
 
 
+plot_density <- function(var, filtered = T){
+  
+  data <- if(filtered){mcmc_samples_filtered_burned}else{mcmc_samples_filtered}
+  
+  if(var %notin% c('logposterior','loglikelihood','logprior')){
+    data <- data %>% select(! c(logposterior,loglikelihood,logprior))
+  }
+  
+  var_label <- gsub('_rate_','_rate\n', var)
+  var_label <- gsub('_spline_','_spline\n', var_label)
+  
+  var_label <- if(var=='Reff'){'\nReff (calculated after)'}else{
+    if(var=='init_infected'){'Initial infected (log10)'}else{var_label}
+  }
+  
+  epid_pars_joining <- epid_pars %>% 
+    mutate(true_value = value) %>% 
+    filter(name == var) %>% 
+    select(epidemic, epidemic_of_season, season, subtype, name, true_value)
+  
+  if(!grepl('imd_spline', var)){
+    
+    var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
+    
+    data %>%
+      select(iteration, epidemic, chain, !!!syms(var_column)) %>%
+      pivot_longer(!c(iteration,epidemic,chain)) %>%
+      mutate(epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name))),
+             name = substr(name, 1, nchar(name) - 7)) %>% 
+      left_join(epid_pars_joining, by = c('epidemic','epidemic_of_season','name')) %>% 
+      filter(!is.na(season)) %>% # remove non-real epidemics
+      mutate(true_value_NA = case_when(is.na(true_value) ~ T, 
+                                       T ~ F)) %>% 
+      mutate(true_value = case_when(is.na(true_value) ~ 0, T ~ true_value)) %>% 
+      mutate(epidemic = paste0("Season ", epidemic),
+             subtype_season = paste0(season, ": ", subtype)) %>% 
+      ggplot() +
+      geom_density(aes(x = value, fill = as.factor(chain), group = chain), alpha = 0.4) +
+      geom_vline(aes(xintercept = true_value, alpha = true_value_NA), lty=2) +
+      scale_alpha_manual(values = c(1,0)) +
+      theme_lg() + labs(y = ifelse(var=='R0', 'R0 (calculated after)', var)) +
+      facet_grid(.~subtype_season, scales = 'free') +
+      theme(legend.position = 'none') +
+      labs(y = var_label)
+    
+  }else{
+    
+    epid_pars_joining <- epid_pars_joining %>% 
+      select(!c(subtype, epidemic_of_season)) %>% unique()
+    
+    data %>% select(iteration, epidemic, chain, !!!syms(var)) %>%
+      pivot_longer(!c(iteration,epidemic,chain)) %>%
+      left_join(epid_pars_joining, by = c('epidemic','name')) %>% 
+      filter(!is.na(season)) %>% # remove non-real epidemics
+      mutate(true_value_NA = case_when(is.na(true_value) ~ T, 
+                                       T ~ F)) %>% 
+      mutate(true_value = case_when(is.na(true_value) ~ 0, T ~ true_value)) %>% 
+      mutate(epidemic = paste0("Season ", epidemic)) %>% 
+      ggplot() +
+      geom_density(aes(x = value, fill = as.factor(chain), group = chain), alpha = 0.4) +
+      geom_vline(aes(xintercept = true_value, alpha = true_value_NA), lty=2) +
+      scale_alpha_manual(values = c(1,0)) +
+      theme_lg() + labs(y = ifelse(var=='R0', 'R0 (calculated after)', var)) +
+      facet_grid(.~season, scales = 'free') +
+      theme(legend.position = 'none') +
+      labs(y = var_label)
+    
+  }
+  
+}
 
 
+# Second version: merged over jobs/chains and with intervals shown
 
+plot_density_2 <- function(var, filtered = T,
+                           interval_width = 0.95){
+  
+  data <- if(filtered){mcmc_samples_filtered_burned}else{mcmc_samples_filtered}
+  
+  if(var %notin% c('logposterior','loglikelihood','logprior')){
+    data <- data %>% select(! c(logposterior,loglikelihood,logprior))
+  }
+  
+  var_label <- gsub('_rate_','_rate\n', var)
+  var_label <- gsub('_spline_','_spline\n', var_label)
+  
+  var_label <- if(var=='Reff'){'\nReff (calculated after)'}else{
+    if(var=='init_infected'){'Initial infected (log10)'}else{var_label}
+  }
+  
+  epid_pars_joining <- epid_pars %>% 
+    mutate(true_value = value) %>% 
+    filter(name == var) %>% 
+    select(epidemic, epidemic_of_season, season, subtype, name, true_value)
+  
+  height_errorbar <- 100
+  
+  if(!grepl('imd_spline', var)){
+    
+    var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
+    
+    dat <- data %>%
+      select(iteration, epidemic, !!!syms(var_column)) %>%
+      pivot_longer(!c(iteration,epidemic)) %>%
+      mutate(epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name))),
+             name = substr(name, 1, nchar(name) - 7)) %>% 
+      left_join(epid_pars_joining, by = c('epidemic','epidemic_of_season','name')) %>% 
+      filter(!is.na(season)) %>% # remove non-real epidemics
+      mutate(true_value_NA = case_when(is.na(true_value) ~ T, 
+                                       T ~ F)) %>% 
+      mutate(true_value = case_when(is.na(true_value) ~ 0, T ~ true_value)) %>% 
+      mutate(epidemic = paste0("Season ", epidemic),
+             subtype_season = paste0(season, ": ", subtype)) %>% 
+      group_by(subtype_season) %>% mutate(lower = quantile(value, (1-interval_width)/2),
+                                          upper = quantile(value, 1 - (1-interval_width)/2)) %>% 
+      mutate(in_interval = ((true_value>=lower)&(true_value<=upper)))
+    
+    dat %>% 
+      ggplot() +
+      geom_density(aes(x = value), alpha = 0.4, fill = '#72195A', lwd = 0.8) +
+      geom_errorbar(data = dat %>% select(subtype_season, lower, upper) %>% unique(),
+                    aes(xmin = lower, xmax = upper, y = height_errorbar), width = 2*height_errorbar, 
+                    orientation = "y", lty = 1, lwd = 0.8) + 
+      geom_vline(aes(xintercept = true_value, alpha = true_value_NA,
+                     col = in_interval), lty=2, lwd = 0.8) +
+      scale_alpha_manual(values = c(1,0)) +
+      scale_color_manual(values = c('#19323C','#A93F55')) +
+      theme_lg() + 
+      facet_grid(.~subtype_season, scales = 'free') +
+      theme(legend.position = 'none') +
+      labs(y = var_label, x = '')
+    
+  }else{
+    
+    epid_pars_joining <- epid_pars_joining %>% 
+      select(!c(subtype, epidemic_of_season)) %>% unique()
+    
+    dat <- data %>% select(iteration, epidemic, !!!syms(var)) %>%
+      pivot_longer(!c(iteration,epidemic)) %>%
+      left_join(epid_pars_joining, by = c('epidemic','name')) %>% 
+      filter(!is.na(season)) %>% # remove non-real epidemics
+      mutate(true_value_NA = case_when(is.na(true_value) ~ T, 
+                                       T ~ F)) %>% 
+      mutate(true_value = case_when(is.na(true_value) ~ 0, T ~ true_value)) %>% 
+      mutate(epidemic = paste0("Season ", epidemic)) %>% 
+      group_by(season) %>% mutate(lower = quantile(value, (1-interval_width)/2),
+                                          upper = quantile(value, 1 - (1-interval_width)/2)) %>% 
+      mutate(in_interval = ((true_value>=lower)&(true_value<=upper)))
+    
+    dat %>% 
+      ggplot() +
+      geom_density(aes(x = value), alpha = 0.4, fill = '#72195A', lwd = 0.8) +
+      geom_errorbar(data = dat %>% select(season, lower, upper) %>% unique(),
+                    aes(xmin = lower, xmax = upper, y = height_errorbar), width = 2*height_errorbar, 
+                    orientation = "y", lty = 1, lwd = 0.8) + 
+      geom_vline(aes(xintercept = true_value, alpha = true_value_NA,
+                     col = in_interval), lty=2, lwd = 0.8) +
+      scale_alpha_manual(values = c(1,0)) +
+      scale_color_manual(values = c('#19323C','#A93F55')) +
+      theme_lg() + 
+      facet_grid(.~season, scales = 'free') +
+      theme(legend.position = 'none') +
+      labs(y = var_label, x = '')
+    
+  }
+  
+}
 
 
 
