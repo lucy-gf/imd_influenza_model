@@ -18,6 +18,7 @@ run_mcmc_inference <- function(
     save_all = F,
     parameters_to_fit,
     true_values,
+    subtype_spec_rates,
     n_samples, 
     nburn, 
     thinning,
@@ -46,8 +47,12 @@ run_mcmc_inference <- function(
   trans_fitted <- parameters_to_fit['transmissibility_epid_1']
   susc_fitted <- parameters_to_fit['children_susceptibility_epid_1']
   init_fitted <- parameters_to_fit['init_infected_epid_1']
-  primary_fitted <- parameters_to_fit['primary_care_rate_children_low_epid_1']
-  secondary_fitted <- parameters_to_fit['secondary_care_rate_children_low_epid_1']
+  primary_fitted <- if(subtype_spec_rates){parameters_to_fit['primary_care_rate_children_low_epid_1']}else{
+    parameters_to_fit['primary_care_rate_children_low']
+  }
+  secondary_fitted <- if(subtype_spec_rates){parameters_to_fit['secondary_care_rate_children_low_epid_1']}else{
+    parameters_to_fit['secondary_care_rate_children_low']
+  }
   imd_splines_fitted <- parameters_to_fit['imd_spline_primary_1']
   
   RISK_RATIOS_FIXED <- !any(grepl('_high', names(parameters_to_fit)))
@@ -86,7 +91,11 @@ run_mcmc_inference <- function(
     }
     
     # how many parameters TOTAL
-    n_pars_merged_per_subtype <- length(parameters_to_fit[!grepl('imd_spline',names(parameters_to_fit))])/n_subtypes
+    n_pars_merged_per_subtype <- if(subtype_spec_rates){
+      length(parameters_to_fit[!grepl('imd_spline',names(parameters_to_fit))])/n_subtypes  
+    }else{
+      length(parameters_to_fit[!grepl('imd_spline|_rate_',names(parameters_to_fit))])/n_subtypes
+    }
     
     # what subtypes to fit?
     epidemic_1 <- unique(subtype_season$subtype)[1]
@@ -108,7 +117,7 @@ run_mcmc_inference <- function(
     init_infected_1 <- 10^(pars_merged[5])
     
     # select IGPR and IHR vars 
-    care_pars_start <- 6
+    care_pars_start <- ifelse(subtype_spec_rates, 6, n_subtypes*n_pars_merged_per_subtype + 1)
     care_rate_df_1 <- if(RISK_RATIOS_FIXED){
       # only low risk
       data.frame(
@@ -178,27 +187,31 @@ run_mcmc_inference <- function(
       init_infected_2 <- 10^(pars_merged[5 + n_pars_merged_per_subtype])
       
       # select IGPR and IHR vars 
-      care_pars_start <- 6 + n_pars_merged_per_subtype
-      care_rate_df_2 <- if(RISK_RATIOS_FIXED){
-        # only low risk
-        data.frame(
-          broad_age = rep(unique(broad_ages$broad_age), 1),
-          risk_level = 'low',
-          primary_care = pars_merged[care_pars_start:(care_pars_start + N_IGPR_VARS - 1)],
-          secondary_care = pars_merged[(care_pars_start + N_IGPR_VARS):(care_pars_start + 2*N_IGPR_VARS - 1)])
+      if(subtype_spec_rates){
+        care_pars_start <- ifelse(subtype_spec_rates, 6, n_subtypes*n_pars_merged_per_subtype + 1) + n_pars_merged_per_subtype
+        care_rate_df_2 <- if(RISK_RATIOS_FIXED){
+          # only low risk
+          data.frame(
+            broad_age = rep(unique(broad_ages$broad_age), 1),
+            risk_level = 'low',
+            primary_care = pars_merged[care_pars_start:(care_pars_start + N_IGPR_VARS - 1)],
+            secondary_care = pars_merged[(care_pars_start + N_IGPR_VARS):(care_pars_start + 2*N_IGPR_VARS - 1)])
+        }else{
+          # low and high risk
+          data.frame(
+            broad_age = rep(unique(broad_ages$broad_age), 2),
+            risk_level = rep(c('low','high'), each = n_distinct(broad_ages$broad_age)),
+            primary_care = pars_merged[care_pars_start:(care_pars_start + N_IGPR_VARS - 1)],
+            secondary_care = pars_merged[(care_pars_start + N_IGPR_VARS):(care_pars_start + 2*N_IGPR_VARS - 1)]
+          )
+        }
+        care_rate_age_df_2 <- data.table(cross_join(
+          care_rate_df_2,
+          broad_ages))[broad_age.x == broad_age.y,]
+        care_rate_age_df_2[, c('broad_age.x','broad_age.y') := NULL]
       }else{
-        # low and high risk
-        data.frame(
-          broad_age = rep(unique(broad_ages$broad_age), 2),
-          risk_level = rep(c('low','high'), each = n_distinct(broad_ages$broad_age)),
-          primary_care = pars_merged[care_pars_start:(care_pars_start + N_IGPR_VARS - 1)],
-          secondary_care = pars_merged[(care_pars_start + N_IGPR_VARS):(care_pars_start + 2*N_IGPR_VARS - 1)]
-        )
+        care_rate_age_df_2 <- copy(care_rate_age_df_1)
       }
-      care_rate_age_df_2 <- data.table(cross_join(
-        care_rate_df_2,
-        broad_ages))[broad_age.x == broad_age.y,]
-      care_rate_age_df_2[, c('broad_age.x','broad_age.y') := NULL]
       
       reporting_rates_2 <- cross_join(
         care_rate_age_df_2,
@@ -294,7 +307,9 @@ run_mcmc_inference <- function(
       reporting_data <- get(paste0('reporting_long_', k))
       
       # if in RISK_RATIOS_FIXED, need to manually produce reporting_data for high risk
+      # this is kind of messed up so put in a break error here
       if(RISK_RATIOS_FIXED){
+        stop('risk_ratios_fixed not set up correctly')
         attack_rates <- time_series_weekly[broad_ages, on = 'age_grp']
         attack_rates <- attack_rates[, .(infections = sum(infections)), 
                                      by = .(broad_age, risk_level)]
@@ -553,14 +568,26 @@ run_mcmc_inference <- function(
                     per_capita = T,
                     population_vector = demography_input$population)
    
-    reporting_prim_vec_1 <- which(grepl('primary_care_rate', names(pars)) & grepl('epid_1', names(pars)))
-    reporting_sec_vec_1 <- which(grepl('secondary_care_rate', names(pars)) & grepl('epid_1', names(pars)))
-    
-    reporting_prim_pars_1 <- if(primary_fitted){pars[reporting_prim_vec_1]}else{
-      true_values[grepl('primary_care_rate', names(true_values)) & grepl('epid_1', names(true_values))]
+    if(subtype_spec_rates){
+      reporting_prim_vec_1 <- which(grepl('primary_care_rate', names(pars)) & grepl('epid_1', names(pars)))
+      reporting_sec_vec_1 <- which(grepl('secondary_care_rate', names(pars)) & grepl('epid_1', names(pars)))
+      
+      reporting_prim_pars_1 <- if(primary_fitted){pars[reporting_prim_vec_1]}else{
+        true_values[grepl('primary_care_rate', names(true_values)) & grepl('epid_1', names(true_values))]
       }
-    reporting_sec_pars_1 <- if(secondary_fitted){pars[reporting_sec_vec_1]}else{
-      true_values[grepl('secondary_care_rate', names(true_values)) & grepl('epid_1', names(true_values))]
+      reporting_sec_pars_1 <- if(secondary_fitted){pars[reporting_sec_vec_1]}else{
+        true_values[grepl('secondary_care_rate', names(true_values)) & grepl('epid_1', names(true_values))]
+      }
+    }else{
+      reporting_prim_vec_1 <- which(grepl('primary_care_rate', names(pars)))
+      reporting_sec_vec_1 <- which(grepl('secondary_care_rate', names(pars)))
+      
+      reporting_prim_pars_1 <- if(primary_fitted){pars[reporting_prim_vec_1]}else{
+        true_values[grepl('primary_care_rate', names(true_values))]
+      }
+      reporting_sec_pars_1 <- if(secondary_fitted){pars[reporting_sec_vec_1]}else{
+        true_values[grepl('secondary_care_rate', names(true_values))]
+      }
     }
     reporting_pars_1 <- c(reporting_prim_pars_1, reporting_sec_pars_1)
     
@@ -616,16 +643,18 @@ run_mcmc_inference <- function(
                       per_capita = T,
                       population_vector = demography_input$population)
       
-      reporting_prim_vec_2 <- which(grepl('primary_care_rate', names(pars)) & grepl('epid_2', names(pars)))
-      reporting_sec_vec_2 <- which(grepl('secondary_care_rate', names(pars)) & grepl('epid_2', names(pars)))
-      
-      reporting_prim_pars_2 <- if(primary_fitted){pars[reporting_prim_vec_2]}else{
-        true_values[grepl('primary_care_rate', names(true_values)) & grepl('epid_2', names(true_values))]
+      if(subtype_spec_rates){
+        reporting_prim_vec_2 <- which(grepl('primary_care_rate', names(pars)) & grepl('epid_2', names(pars)))
+        reporting_sec_vec_2 <- which(grepl('secondary_care_rate', names(pars)) & grepl('epid_2', names(pars)))
+        
+        reporting_prim_pars_2 <- if(primary_fitted){pars[reporting_prim_vec_2]}else{
+          true_values[grepl('primary_care_rate', names(true_values)) & grepl('epid_2', names(true_values))]
+        }
+        reporting_sec_pars_2 <- if(secondary_fitted){pars[reporting_sec_vec_2]}else{
+          true_values[grepl('secondary_care_rate', names(true_values)) & grepl('epid_2', names(true_values))]
+        }
+        reporting_pars_2 <- c(reporting_prim_pars_2, reporting_sec_pars_2)
       }
-      reporting_sec_pars_2 <- if(secondary_fitted){pars[reporting_sec_vec_2]}else{
-        true_values[grepl('secondary_care_rate', names(true_values)) & grepl('epid_2', names(true_values))]
-      }
-      reporting_pars_2 <- c(reporting_prim_pars_2, reporting_sec_pars_2)
       
       if(
         
@@ -638,16 +667,18 @@ run_mcmc_inference <- function(
         ## INITIAL INFECTED
         init_2 < min_log_init_inf || init_2 > max_log_init_inf ||
         
-        ## REPORTING
-        any(reporting_pars_2 < min_reporting) || any(reporting_pars_2 > max_reporting) ||
-        
-        ## IMD-SPECIFIC REPORTING
-        any(reporting_pars_2*exp(max(imd_reporting_pars)) > max_reporting) ||
-        
         R0_2 < min_r0 || R0_2 > max_r0 
         
       ) {return(-Inf)}
       
+      if(subtype_spec_rates){if(
+        ## REPORTING
+        any(reporting_pars_2 < min_reporting) || any(reporting_pars_2 > max_reporting) ||
+        
+        ## IMD-SPECIFIC REPORTING
+        any(reporting_pars_2*exp(max(imd_reporting_pars)) > max_reporting)
+        ) {return(-Inf)}}
+        
     }
     
     ## IMD SPLINES
@@ -707,13 +738,13 @@ run_mcmc_inference <- function(
         # Uniform prior on initial infected
         lprob <- lprob + dunif(init_2, min = min_log_init_inf, max = max_log_init_inf, log = TRUE)
       }
-      if(primary_fitted){
+      if(primary_fitted & subtype_spec_rates){
         # Beta prior on primary care reporting rates
         lprob <- lprob + sum(dbeta(reporting_prim_pars_2, 
                                    shape1 = prim_beta['a'], 
                                    shape2 = prim_beta['b'], log = TRUE))
       }
-      if(secondary_fitted){
+      if(secondary_fitted & subtype_spec_rates){
         # Beta prior on secondary care reporting rates
         lprob <- lprob + sum(dbeta(reporting_sec_pars_2, 
                                    shape1 = sec_beta['a'], 
@@ -734,7 +765,6 @@ run_mcmc_inference <- function(
   beta_pars <- function(mean, concentration) {
     c(a = mean * concentration, b = (1 - mean) * concentration)
   }
-  # TODO Should these be lognormal instead?
   
   # set up priors and lower/upper bounds
   {
@@ -773,17 +803,25 @@ run_mcmc_inference <- function(
   
   n_report_per_subtype <- N_IGPR_VARS + N_IHR_VARS
   
-  ## set up sampler
-  lower_vals <- c(
-    rep(c(min_trans, rep(min_susc, 3), min_log_init_inf,
+  ## set up sampler 
+  lower_vals <- if(subtype_spec_rates){ 
+    c(rep(c(min_trans, rep(min_susc, 3), min_log_init_inf,
           rep(min_reporting, n_report_per_subtype)), n_subtypes),
-    rep(min_spline, 4)
-                  )
-  upper_vals <- c(
-    rep(c(max_trans, rep(max_susc, 3), max_log_init_inf,
-          rep(max_reporting, n_report_per_subtype)), n_subtypes),
-    rep(max_spline, 4)
-    )
+    rep(min_spline, 4))
+    }else{
+      c(rep(c(min_trans, rep(min_susc, 3), min_log_init_inf), n_subtypes),
+        rep(min_reporting, n_report_per_subtype),
+        rep(min_spline, 4))
+    }
+  upper_vals <- if(subtype_spec_rates){ 
+    c(rep(c(max_trans, rep(max_susc, 3), max_log_init_inf,
+            rep(max_reporting, n_report_per_subtype)), n_subtypes),
+      rep(max_spline, 4))
+    }else{
+        c(rep(c(max_trans, rep(max_susc, 3), max_log_init_inf), n_subtypes),
+          rep(max_reporting, n_report_per_subtype),
+          rep(max_spline, 4))
+    }
   }
   
   # keep only the parameters being fitted
@@ -910,34 +948,49 @@ run_mcmc_inference <- function(
           runif(1, min_log_init_inf, max_log_init_inf)
         }else{true_values['init_infected_epid_2']}
         
-        # Draw reporting rates from Beta priors
-        if(primary_fitted){
-          prim_rates_2 <- rbeta(N_IGPR_VARS, shape1 = prim_beta['a'], shape2 = prim_beta['b'])
-        }else{prim_rates_2 <- true_values[grepl('primary_care', names(true_values)) &
-                                            grepl('epid_2', names(true_values))]}
-        if(secondary_fitted){
-          sec_rates_2 <- rbeta(N_IHR_VARS, shape1 = sec_beta['a'],  shape2 = sec_beta['b'])
-        }else{sec_rates_2 <- true_values[grepl('secondary_care', names(true_values)) &
-                                           grepl('epid_2', names(true_values))]}
-        
-        # check imd-specific reporting rates 
-        if(any(c(prim_rates_2, sec_rates_2)*exp(max(imd_spline_samples)) > max_reporting)) next
+        if(subtype_spec_rates){
+          # Draw reporting rates from Beta priors
+          if(primary_fitted){
+            prim_rates_2 <- rbeta(N_IGPR_VARS, shape1 = prim_beta['a'], shape2 = prim_beta['b'])
+          }else{prim_rates_2 <- true_values[grepl('primary_care', names(true_values)) &
+                                              grepl('epid_2', names(true_values))]}
+          if(secondary_fitted){
+            sec_rates_2 <- rbeta(N_IHR_VARS, shape1 = sec_beta['a'],  shape2 = sec_beta['b'])
+          }else{sec_rates_2 <- true_values[grepl('secondary_care', names(true_values)) &
+                                             grepl('epid_2', names(true_values))]}
+          
+          # check imd-specific reporting rates 
+          if(any(c(prim_rates_2, sec_rates_2)*exp(max(imd_spline_samples)) > max_reporting)) next
+        }
         
       }
       
       out_vec <- if(n_subtypes == 2){
         
-        c(
-        trans_1, susc_1,
-        init_1,  # log init infected, uniform
-        prim_rates_1,                                     # primary care rates
-        sec_rates_1,                                      # secondary care rates
-        trans_2, susc_2,
-        init_2,  # log init infected, uniform
-        prim_rates_2,                                     # primary care rates
-        sec_rates_2,                                      # secondary care rates
-        imd_spline_samples       # IMD spline, normal around 0
-        )
+        if(subtype_spec_rates){
+          c(
+            trans_1, susc_1,
+            init_1,  # log init infected, uniform
+            prim_rates_1,                                     # primary care rates
+            sec_rates_1,                                      # secondary care rates
+            trans_2, susc_2,
+            init_2,  # log init infected, uniform
+            prim_rates_2,                                     # primary care rates
+            sec_rates_2,                                      # secondary care rates
+            imd_spline_samples       # IMD spline, normal around 0
+          )
+        }else{
+          c(
+            trans_1, susc_1,
+            init_1,  # log init infected, uniform
+            trans_2, susc_2,
+            init_2,  # log init infected, uniform
+            prim_rates_1,                                     # primary care rates
+            sec_rates_1,                                      # secondary care rates
+            imd_spline_samples       # IMD spline, normal around 0
+          )
+        }
+        
         }else{
           
           c(

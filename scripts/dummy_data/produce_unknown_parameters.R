@@ -19,6 +19,8 @@ set.seed(60)
 source(file.path("scripts","setup","colors.R"))
 source(file.path('scripts','setup','base_functions.R'))
 
+SUBTYPE_SPEC_RATES <- F
+
 ## read in population data
 imd_age_pop_reg <- readRDS(.args[1])
 age_labels <- unique(imd_age_pop_reg$age_grp)
@@ -100,7 +102,7 @@ epid_parameters <- subtype_years %>% select(year, subtype) %>%
 
 #### IHRs AND IGPRs ####
 
-gp_scaler <- 20
+gp_scaler <- 30
 hosp_scaler <- 100
 
 ## LOW RISK CHILDREN, ADULTS, OLDER ADULTS, 
@@ -143,6 +145,17 @@ care_rate_age_df <- data.table(cross_join(
   care_rate_subtype_seasons,
   broad_ages_care_rates))[broad_age.x == broad_age.y,]
 care_rate_age_df[, c('broad_age.x','broad_age.y') := NULL]
+
+# average over subtypes for each season?
+if(!SUBTYPE_SPEC_RATES){
+  care_rate_subtype_seasons <- data.table(care_rate_subtype_seasons)
+  care_rate_subtype_seasons[, subtype := NULL]
+  care_rate_subtype_seasons <- care_rate_subtype_seasons[, lapply(.SD, mean), 
+                                       by = c('broad_age','risk_level','season','year')]
+  care_rate_age_df[, subtype := NULL]
+  care_rate_age_df <- care_rate_age_df[, lapply(.SD, mean), 
+                                       by = c('risk_level','season','year','age_grp')]
+}
 
 ## IMD gradients: season-specific but not subtype-specific
 
@@ -192,10 +205,18 @@ for(i in 1:nrow(subtype_years)){
   )
 }
 
+if(!SUBTYPE_SPEC_RATES){
+  rel_imd_rep_rates[, subtype := NULL]
+  rel_imd_rep_rates <- unique(rel_imd_rep_rates)
+}
+
 # merge rates together
+vec <- c('season','year')
+if(SUBTYPE_SPEC_RATES){vec <- c(vec, 'subtype')}
+
 care_rate_imd_df <- care_rate_age_df %>% 
   full_join(rel_imd_rep_rates,
-            by = c('season','subtype','year'),
+            by = vec,
             relationship = 'many-to-many') %>% 
   mutate(gp_rate = gp_rate*rel_primary_rates,
          hosp_rate = hosp_rate*rel_secondary_rates)
@@ -204,9 +225,23 @@ care_rate_imd_df$age_grp <- factor(care_rate_imd_df$age_grp, levels = age_labels
 
 plot_igprs_ihrs <- function(k){
   
-  ratep1 <- care_rate_imd_df %>% 
-    filter(season == subtype_years$season[k],
-           subtype == subtype_years$subtype[k]) %>% 
+  if(SUBTYPE_SPEC_RATES){
+    data <- care_rate_imd_df %>% 
+      filter(season == subtype_years$season[k],
+             subtype == subtype_years$subtype[k])
+    title_string <- paste0(subtype_years$season[k], ', ', subtype_years$subtype[k])
+    data_2 <- rel_imd_rep_rates %>% 
+      filter(season == subtype_years$season[k],
+             subtype == subtype_years$subtype[k])
+  }else{
+    data <- care_rate_imd_df %>% 
+      filter(season == unique(subtype_years$season)[k])
+    title_string <- unique(subtype_years$season)[k]
+    data_2 <- rel_imd_rep_rates %>% 
+      filter(season == unique(subtype_years$season)[k])
+  }
+  
+  ratep1 <- data %>% 
     pivot_longer(c(gp_rate, hosp_rate)) %>% 
     ggplot() + 
     geom_line(aes(age_grp, value, group = imd_quintile, 
@@ -219,12 +254,10 @@ plot_igprs_ihrs <- function(k){
     theme_lg() + ylim(c(0,NA)) + facet_grid(name ~ risk_level, scales = 'free') + 
     scale_color_manual(values = imd_quintile_colors) +
     labs(y='Rate', col = 'IMD quintile', x = 'Age group',
-         title = paste0(subtype_years$season[k], ', ', subtype_years$subtype[k])); ratep1
+         title = title_string); ratep1
   
-  ratep2 <- rel_imd_rep_rates %>% 
-    filter(season == subtype_years$season[k],
-           subtype == subtype_years$subtype[k]) %>% 
-    select(!c(season,subtype,year)) %>% 
+  ratep2 <- data_2 %>% 
+    select(!any_of(c('season','subtype','year'))) %>% 
     pivot_longer(!imd_quintile) %>%
     ggplot() + 
     geom_line(aes(imd_quintile, value, group = name, lty = name), lwd = 0.8) +
@@ -248,11 +281,18 @@ plot_igprs_ihrs <- function(k){
   
 }
 
-ratio_plots <- map(.x = 1:nrow(subtype_years),
-    .f = plot_igprs_ihrs)
+ratio_plots <- if(SUBTYPE_SPEC_RATES){
+  map(.x = 1:nrow(subtype_years),
+      .f = plot_igprs_ihrs)
+}else{
+  map(.x = 1:n_distinct(subtype_years$season),
+      .f = plot_igprs_ihrs)
+}
+
+height_saver <- ifelse(SUBTYPE_SPEC_RATES, 25, 15)
 
 patchwork::wrap_plots(ratio_plots) + plot_layout(ncol = 1, guides = 'collect')
-ggsave(file.path('output','figures','dummy_infections','reporting_rates.png'), width = 16, height = 25)
+ggsave(file.path('output','figures','dummy_infections','reporting_rates.png'), width = 16, height = height_saver)
 
 #### MAKE INTO LIST ####
 

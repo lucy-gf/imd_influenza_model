@@ -69,6 +69,11 @@ for(k in 1:length(infections)){
   
   cat(SS_i, ', ', sep = '')
   
+  ## care rates may or may not be subtype-specific
+  care_rates <- unknown_pars$care_rates
+  cate_rates_vec <- c('age_grp','imd_quintile','risk_level','year')
+  if('subtype' %in% colnames(care_rates)){cate_rates_vec <- c(cate_rates_vec, 'subtype')}
+  
   ## merge with coverage rates and attendance rates
   infections_df <- infections[[k]] %>% 
     mutate(imd_quintile = as.numeric(imd_quintile),
@@ -77,7 +82,7 @@ for(k in 1:length(infections)){
                 filter(start_of_season == year_i, subtype == subtype_i) %>% 
                 select(age_grp, imd_quintile, risk_level, VE_INF, VE_HOSP),
               by = c('age_grp','imd_quintile','risk_level')) %>% 
-    left_join(unknown_pars$care_rates, by = c('age_grp','imd_quintile','risk_level','subtype','year')) %>% 
+    left_join(care_rates, by = cate_rates_vec) %>% 
     left_join(opensafely_coverage, by = c('age_grp','imd_quintile','risk_level')) %>% 
     mutate(observed_infections = round(OS_COVERAGE*infections)) 
   ## round to nearest integer, when considering only infections in OpenSAFELY population

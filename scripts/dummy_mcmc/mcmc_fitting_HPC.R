@@ -17,7 +17,7 @@ options(dplyr.summarise.inform = FALSE)
            file.path("data", "dummy_data", "mcmc_true_values.rds"),
            file.path("output", "data", "mcmc_samples.rds"))
 
-bash_args <- if (interactive()) c(1, 1, 1, 1, 0, 0, 0, 0) else as.numeric(commandArgs(trailingOnly = TRUE))
+bash_args <- if (interactive()) c(3, 1, 1, 1, 0, 1, 0, 0) else as.numeric(commandArgs(trailingOnly = TRUE))
 
 #### RUN OPTIONS ####
 
@@ -31,6 +31,9 @@ RISK_RATIOS_FIXED <- F
 
 ## Will this run be merging with a previous run?
 PREVIOUS_PARS <- F
+
+## Save all steps, or only those after burn in and thinning?
+save_all_flag <- F
 
 # Which parameters will be fitted?
 # (will be fixed at true values if not being fitted)
@@ -150,7 +153,17 @@ n_subtypes <- n_distinct((subtype_seasons %>% filter(season==season_i))$subtype)
 TWO_SUBTYPES <- (n_subtypes == 2)
 
 ## TRUE MCMC VALUES
-mcmc_true_values <- readRDS(.args[5]) %>% 
+mcmc_true_values <- readRDS(.args[5])
+
+## ARE IGPRs/IHRs season- or subtype-season specific?
+nrow_pcrcl <- nrow(mcmc_true_values %>% filter(grepl('primary_care_rate_children_low',name)) %>% select(season, value) %>% unique())
+SUBTYPE_SPEC_RATES <- NA
+if(nrow_pcrcl == 3){SUBTYPE_SPEC_RATES <- F}
+if(nrow_pcrcl == 5){SUBTYPE_SPEC_RATES <- T}
+if(is.na(SUBTYPE_SPEC_RATES)){stop('SUBTYPE_SPEC_RATES is NA')}
+
+# filter to this season
+mcmc_true_values <- mcmc_true_values %>% 
   filter(season == season_i, name != 'Reff') 
 
 # remove one set of imd splines if in a two epidemic season
@@ -159,8 +172,19 @@ if(TWO_SUBTYPES){
                                                       epidemic_of_season == 1))
 }
 
+# remove one set of care rates if in a two epidemic season AND care rates are only season-specific
+if(!SUBTYPE_SPEC_RATES){
+  
+  if(TWO_SUBTYPES){ mcmc_true_values <- mcmc_true_values %>% filter(!(grepl('_rate_', name) &
+                                                                        epidemic_of_season == 1)) }
+  
+  mcmc_true_values <- mcmc_true_values %>% 
+    mutate(joining_name = case_when(grepl('_rate_', joining_name) ~ gsub('_epid_1|_epid_2','',joining_name),
+                                    T ~ joining_name))
+}
+
 if(RISK_RATIOS_FIXED){
-  mcmc_true_values <- mcmc_true_values %>% filter(!grepl('_high', name))
+  mcmc_true_values <- mcmc_true_values %>% filter(!grepl('_high', name)) 
 }
 
 ## POPULATION DATA
@@ -206,11 +230,11 @@ est_health_ratios <- surveillance_data %>% filter(index == i) %>%
 # parameter names
 subtype_parameter_names <- c('transmissibility',
                              'children_susceptibility','adults_susceptibility','older_adults_susceptibility',
-                             'init_infected',
-                             'primary_care_rate_children_low','primary_care_rate_adults_low','primary_care_rate_older_adults_low',
-                             'primary_care_rate_children_high','primary_care_rate_adults_high','primary_care_rate_older_adults_high',
-                             'secondary_care_rate_children_low','secondary_care_rate_adults_low','secondary_care_rate_older_adults_low',
-                             'secondary_care_rate_children_high','secondary_care_rate_adults_high','secondary_care_rate_older_adults_high')
+                             'init_infected')
+care_rate_names <- c('primary_care_rate_children_low','primary_care_rate_adults_low','primary_care_rate_older_adults_low',
+                     'primary_care_rate_children_high','primary_care_rate_adults_high','primary_care_rate_older_adults_high',
+                     'secondary_care_rate_children_low','secondary_care_rate_adults_low','secondary_care_rate_older_adults_low',
+                     'secondary_care_rate_children_high','secondary_care_rate_adults_high','secondary_care_rate_older_adults_high')
 imd_spline_names <- c('imd_spline_primary_1','imd_spline_primary_2','imd_spline_secondary_1','imd_spline_secondary_2')
 
 # if risk ratios are fixed, only 3 parameters to fit for each
@@ -220,26 +244,48 @@ if(RISK_RATIOS_FIXED){
 }
 
 # make pars_to_fit input
-subtype_pars_to_fit <- c(trans_fit,
-                         rep(susc_fit, 3),
-                         init_fit,
-                         rep(primary_fit, N_IGPR_VARS),
-                         rep(secondary_fit, N_IHR_VARS))
-
-pars_to_fit <- subtype_pars_to_fit
-names_pars_to_fit <- paste0(subtype_parameter_names, '_epid_1')
-
-if(TWO_SUBTYPES){
-  pars_to_fit <- c(pars_to_fit, subtype_pars_to_fit)
-  names_pars_to_fit <- c(names_pars_to_fit,
-                         paste0(subtype_parameter_names, '_epid_2'))
+if(SUBTYPE_SPEC_RATES){
+  subtype_pars_to_fit <- c(trans_fit,
+                           rep(susc_fit, 3),
+                           init_fit,
+                           rep(primary_fit, N_IGPR_VARS),
+                           rep(secondary_fit, N_IHR_VARS))
+  
+  pars_to_fit <- subtype_pars_to_fit
+  names_pars_to_fit <- paste0(c(subtype_parameter_names, care_rate_names), '_epid_1')
+  
+  if(TWO_SUBTYPES){
+    pars_to_fit <- c(pars_to_fit, subtype_pars_to_fit)
+    names_pars_to_fit <- c(names_pars_to_fit,
+                           paste0(c(subtype_parameter_names, care_rate_names), '_epid_2'))
+  }
+  
+  pars_to_fit <- c(pars_to_fit, rep(imd_spline_fit, 4))
+  names_pars_to_fit <- c(names_pars_to_fit, imd_spline_names)
+  names(pars_to_fit) <- names_pars_to_fit  
+}else{
+  subtype_pars_to_fit <- c(trans_fit,
+                           rep(susc_fit, 3),
+                           init_fit)
+  
+  pars_to_fit <- subtype_pars_to_fit
+  names_pars_to_fit <- paste0(c(subtype_parameter_names), '_epid_1')
+  
+  if(TWO_SUBTYPES){
+    pars_to_fit <- c(pars_to_fit, subtype_pars_to_fit)
+    names_pars_to_fit <- c(names_pars_to_fit,
+                           paste0(c(subtype_parameter_names), '_epid_2'))
+  }
+  
+  pars_to_fit <- c(pars_to_fit, rep(primary_fit, N_IGPR_VARS),
+                   rep(secondary_fit, N_IHR_VARS),
+                   rep(imd_spline_fit, 4))
+  names_pars_to_fit <- c(names_pars_to_fit, care_rate_names, imd_spline_names)
+  names(pars_to_fit) <- names_pars_to_fit  
 }
 
-pars_to_fit <- c(pars_to_fit, rep(imd_spline_fit, 4))
-names_pars_to_fit <- c(names_pars_to_fit, imd_spline_names)
-names(pars_to_fit) <- names_pars_to_fit
-
 ## set true value vector
+if(any(mcmc_true_values$joining_name != names_pars_to_fit)){stop('Names of vectors mismatch')}
 true_values_in <- mcmc_true_values$value 
 if(length(pars_to_fit) != length(true_values_in)){stop('True value vector wrong length!')}
 true_values_in[pars_to_fit] <- NA
@@ -249,20 +295,38 @@ names(true_values_in) <- names_pars_to_fit
 
 #### INITIAL VALUES ####
 
-# c(transmissibility, 3x absolute susceptibility, log of initial infected, 
-#   reporting rates for primary care, reporting rates for secondary care)
-subtype_init_pars <- c(0.2, rep(0.5, 3), 2.5, 
-                       rep(est_health_ratios$prim[1], N_IGPR_VARS), rep(est_health_ratios$sec[1], N_IHR_VARS))
-
-# filter to only those being fitted in this analysis 
-subtype_init_pars <- subtype_init_pars[subtype_pars_to_fit]
-
-# if in 2025/26, only using one set of epidemiological parameters (else using 2)
-# (subtype-specific parameters x2, IMD spline parameters x4)
-
-initial_parameters_vec <- subtype_init_pars
-if(TWO_SUBTYPES){initial_parameters_vec <- c(initial_parameters_vec, subtype_init_pars)}
-if(imd_spline_fit){initial_parameters_vec <- c(initial_parameters_vec, rep(0,4))}
+if(SUBTYPE_SPEC_RATES){
+  # c(transmissibility, 3x absolute susceptibility, log of initial infected, 
+  #   reporting rates for primary care, reporting rates for secondary care)
+  subtype_init_pars <- c(0.2, rep(0.5, 3), 2.5, 
+                         rep(est_health_ratios$prim[1], N_IGPR_VARS), rep(est_health_ratios$sec[1], N_IHR_VARS))
+  
+  # filter to only those being fitted in this analysis 
+  subtype_init_pars <- subtype_init_pars[subtype_pars_to_fit]
+  
+  # if in 2025/26, only using one set of epidemiological parameters (else using 2)
+  # (subtype-specific parameters x2, IMD spline parameters x4)
+  
+  initial_parameters_vec <- subtype_init_pars
+  if(TWO_SUBTYPES){initial_parameters_vec <- c(initial_parameters_vec, subtype_init_pars)}
+  if(imd_spline_fit){initial_parameters_vec <- c(initial_parameters_vec, rep(0,4))}
+}else{
+  # c(transmissibility, 3x absolute susceptibility, log of initial infected, 
+  #   reporting rates for primary care, reporting rates for secondary care)
+  subtype_init_pars <- c(0.2, rep(0.5, 3), 2.5)
+  
+  # filter to only those being fitted in this analysis 
+  subtype_init_pars <- subtype_init_pars[subtype_pars_to_fit]
+  
+  # if in 2025/26, only using one set of epidemiological parameters (else using 2)
+  # (subtype-specific parameters x2, IMD spline parameters x4)
+  
+  initial_parameters_vec <- subtype_init_pars
+  if(TWO_SUBTYPES){initial_parameters_vec <- c(initial_parameters_vec, subtype_init_pars)}
+  if(primary_fit){initial_parameters_vec <- c(initial_parameters_vec, rep(est_health_ratios$prim[1], N_IGPR_VARS))}
+  if(secondary_fit){initial_parameters_vec <- c(initial_parameters_vec, rep(est_health_ratios$sec[1], N_IHR_VARS))}
+  if(imd_spline_fit){initial_parameters_vec <- c(initial_parameters_vec, rep(0,4))}
+}
 
 initial_parameters_in <- matrix(initial_parameters_vec, nrow=1)
 
@@ -276,7 +340,7 @@ if(ncol(initial_parameters_in) != sum(pars_to_fit)){stop('initial_parameters_in 
 ## MCMC pars
 burn_in <- 0
 thinning_value <- 100
-n_samples <- 1000
+n_samples <- 500
 
 number_string <- paste0(burn_in,'_',thinning_value,'_',n_samples)
 
@@ -287,9 +351,6 @@ if(!file.exists(paste0('output/data/',number_string))){
 
 cat('\n Total steps: ', burn_in + thinning_value*n_samples, ' (', 
     number_string, ')\n', sep = '')
-
-# save all steps, or only those after burn in and thinning?
-save_all_flag <- F
 
 ## OLD CODE FOR USING N_CORES > 1
 # n_cores <- as.numeric(Sys.getenv("SLURM_CPUS_PER_TASK"))  
@@ -333,6 +394,7 @@ if(F){
   save_all = save_all_flag
   parameters_to_fit = pars_to_fit
   true_values = true_values_in
+  subtype_spec_rates = SUBTYPE_SPEC_RATES
   n_samples = n_samples
   nburn = burn_in
   thinning = thinning_value
@@ -358,6 +420,7 @@ mcmc_results <- run_mcmc_inference(
   save_all = save_all_flag,
   parameters_to_fit = pars_to_fit,
   true_values = true_values_in,
+  subtype_spec_rates = SUBTYPE_SPEC_RATES,
   n_samples = n_samples,
   nburn = burn_in,
   thinning = thinning_value,
@@ -376,6 +439,7 @@ write_rds(list(x=number_string,
                pars_to_fit = pars_to_fit,
                saving_vector = saving_vector,
                risk_ratios_fixed = RISK_RATIOS_FIXED,
+               subtype_specific_care_rates = SUBTYPE_SPEC_RATES,
                using_previous_pars = PREVIOUS_PARS,
                previous_pars = if(PREVIOUS_PARS){previous_run$x}else{NULL},
                previous_pars_date = if(PREVIOUS_PARS){previous_run$date}else{NULL},

@@ -100,6 +100,9 @@ years <- known_pars$years
 #### UNKNOWN PARAMETERS #### 
 unknown_pars <- readRDS(.args[5])
 
+# are IGPRs and IHRs subtype-specific?
+SUBTYPE_SPEC_RATES <- ('subtype' %in% colnames(unknown_pars$care_rates))
+
 ## true epid parameters being fitted
 epid_pars <- data.frame()
 for(i in 1:nrow(subtype_seasons)){
@@ -109,13 +112,16 @@ for(i in 1:nrow(subtype_seasons)){
     year == subtype_seasons$year[i]
   )
   up_care_base_ss <- unknown_pars$base_care_rates %>% filter(
-    subtype == subtype_seasons$subtype[i],
     year == subtype_seasons$year[i]
   )
   up_imd_spline_ss <- unknown_pars$imd_spline_pars %>% filter(
-    subtype == subtype_seasons$subtype[i],
     year == subtype_seasons$year[i]
   )
+  
+  if(SUBTYPE_SPEC_RATES){
+    up_care_base_ss <- up_care_base_ss %>% filter(subtype == subtype_seasons$subtype[i])
+    up_imd_spline_ss <- up_imd_spline_ss %>% filter(subtype == subtype_seasons$subtype[i])
+  }
   
   epid_pars <- rbind(epid_pars,
                      data.frame(epidemic = subtype_seasons$epidemic[i],
