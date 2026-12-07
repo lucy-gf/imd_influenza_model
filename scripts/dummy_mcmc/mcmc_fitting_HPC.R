@@ -17,7 +17,7 @@ options(dplyr.summarise.inform = FALSE)
            file.path("data", "dummy_data", "mcmc_true_values.rds"),
            file.path("output", "data", "mcmc_samples.rds"))
 
-bash_args <- if (interactive()) c(3, 1, 1, 1, 0, 1, 0, 0) else as.numeric(commandArgs(trailingOnly = TRUE))
+bash_args <- if (interactive()) c(1, 1, 1, 1, 0, 0, 0, 0) else as.numeric(commandArgs(trailingOnly = TRUE))
 
 #### RUN OPTIONS ####
 
@@ -27,7 +27,7 @@ set.seed(chain)
 message(paste0('Index: ', i, ', Chain: ', chain))
 
 ## Should high-risk IGPR and IHR be fixed in relation to low-risk?
-RISK_RATIOS_FIXED <- T
+RISK_RATIOS_FIXED <- F
 
 ## Will this run be merging with a previous run?
 PREVIOUS_PARS <- F
@@ -315,38 +315,6 @@ if(PREVIOUS_PARS){
   initial_parameters_in <- t(initial_parameters_in)
   
 }
-
-###########################################################################################
-
-#### SAVE TRUE LOG_LIKELIHOOD ####
-
-pars_to_fit_ALL_TRUE <- rep(T, length(pars_to_fit))
-names(pars_to_fit_ALL_TRUE) <- names(pars_to_fit)
-
-true_log_likelihood <- run_mcmc_inference(
-  demography_input = demography,
-  vaccinated_input = vaccinated_data_seasonal,
-  subtype_season = subtype_seasons %>% filter(season == season_i),
-  cm_input = pc_cm,
-  epidemic_to_fit = surveillance_data %>% filter(index == i),
-  epid_periods = known_pars$epid_periods,
-  coverage_rates = known_pars$proportion_observed,
-  care_delays = delays,
-  initial_parameters = mcmc_true_values$value,
-  save_all = save_all_flag,
-  parameters_to_fit = pars_to_fit_ALL_TRUE,
-  true_values = true_values_in,
-  n_samples = n_samples,
-  nburn = burn_in,
-  thinning = thinning_value,
-  n_chains = 1,
-  txt_output = paste0(i, '_', chain),
-  manual_print_mod = 1000,
-  return_pars_llikelihood = T
-)
-
-write_csv(data.frame(true_log_likelihood),
-          paste0('output/data/true_llikelihood_', i, '.csv'))
 
 ###########################################################################################
 

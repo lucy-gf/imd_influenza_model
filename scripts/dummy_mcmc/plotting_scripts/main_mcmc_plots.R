@@ -18,15 +18,17 @@ ggsave(filename = gsub('data/mcmc_posteriors.rds',figure_filename('fitted_filter
 
 #### PLOT LOG-LIKELIHOOD #### 
 
+source(file.path('scripts','dummy_mcmc','true_llikelihoods.R'))
+
 message('Plotting log-likelihood')
 true_log_likelihood <- data.frame()
 for(i in 1:3){
   true_log_likelihood <- rbind(true_log_likelihood,
-        data.frame(epidemic = i,
-                   true_llikelihood = read_csv(paste0('output/data/true_llikelihood_', i, '.csv'))[1,1]))}
+                               calc_true_llikelihood(i, output_details_file$saving_vector) %>% 
+                     mutate(epidemic = i))}
 log_likelihood_plot <- plot_trace('logposterior'); suppressWarnings(log_likelihood_plot)
 ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('fitted_likelihood'),.args[length(.args)]), 
-       width = 12, height = 16)
+       width = 12, height = 10)
 
 ## COVERAGE TABLE ##
 

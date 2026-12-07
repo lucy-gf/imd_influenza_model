@@ -31,21 +31,10 @@ source(file.path('scripts','setup','base_functions.R'))
 source(file.path('scripts','seir_model.R'))
 source(file.path('scripts','dummy_mcmc','mcmc_functions.R'))
 
-# for(i in 1:10){
-#   day <- if(i %in% c(3,6)){24}else{25}
-#   df <- readRDS(paste0("output/data/0_100_1000/mcmc_samples_INDEX3_CHAIN",i,
-#                        "_0_100_1000_2026-11-",day,"_110100.rds"))
-#   for(k in 1:3){
-#     df[[k]] <- df[[k]][1:500,]
-#   }
-#   write_rds(df, paste0("output/data/0_100_500/mcmc_samples_INDEX3_CHAIN",i,
-#                  "_0_100_500_2026-11-25_110100.rds"))
-# }
-
 set.seed(60)
 
 # manually set for now since flagging introduced
-in_string <- '0_100_500_110000'
+in_string <- '0_100_500_110100'
 
 #### LOAD DATA ####
 
@@ -159,7 +148,7 @@ mcmc_samples_filtered <- if(save_all_flag){
                  iteration >= burn_in,]
 }else{
   # manually burn in
-  copy(mcmc_samples)[iteration > 100,][, iteration := burn_in + iteration*thinning_value]
+  copy(mcmc_samples)[, iteration := burn_in + iteration*thinning_value]
 }
 
 #### ADD R_EFF #### 
@@ -176,15 +165,26 @@ mcmc_samples_filtered_burned <- if(save_all_flag){
   # mcmc_samples_filtered[iteration > 3e5,] # manually add 100,000 burn in
 }
 
+## old code to shorten the chain of another run
+# for(i in 1:10){
+#   day <- if(i %in% c(3,6)){24}else{25}
+#   df <- readRDS(paste0("output/data/0_100_1000/mcmc_samples_INDEX3_CHAIN",i,
+#                        "_0_100_1000_2026-11-",day,"_110100.rds"))
+#   for(k in 1:3){
+#     df[[k]] <- df[[k]][1:500,]
+#   }
+#   write_rds(df, paste0("output/data/0_100_500/mcmc_samples_INDEX3_CHAIN",i,
+#                  "_0_100_500_2026-11-25_110100.rds"))
+# }
+
 #### CALCULATE PRIOR DISTRIBUTIONS #### 
 source(file.path('scripts','dummy_mcmc','plotting_scripts','calc_priors.R'))
 
 #### PLOT TRACE, LOG-LIKELIHOOD, DENSITY #### 
 source(file.path('scripts','dummy_mcmc','plotting_scripts','main_mcmc_plots.R'))
 
-#### PAIRWISE PLOTS (NOT RUNNING) ####
+#### PAIRWISE PLOTS (NOT RUNNING RN) ####
 #source(file.path('scripts','dummy_mcmc','plotting_scripts','pairwise_plots.R'))
-
 
 #### SAVE DATA ####
 write_rds(mcmc_samples_filtered_burned, gsub('.rds',

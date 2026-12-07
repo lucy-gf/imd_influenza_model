@@ -982,7 +982,9 @@ run_mcmc_inference <- function(
   )
   
   if(return_pars_llikelihood){
-    return(llikelihood(initial_parameters) + llprior(initial_parameters))
+    return(data.table(llikelihood = llikelihood(initial_parameters), 
+                      llprior = llprior(initial_parameters),
+                      llposterior = llikelihood(initial_parameters) + llprior(initial_parameters)))
   }
   
   out <- runMCMC(bayesianSetup = bayesianSetup, sampler = 'DEzs', settings = settings)
@@ -1280,7 +1282,7 @@ plot_trace <- function(var, filtered = F){
         mutate(epidemic = paste0("Season ", epidemic)) %>% 
         filter(iteration > 0.3*max(iteration)) %>% 
         ggplot() +
-        geom_hline(aes(yintercept = true_log_likelihood), lty=2) +
+        geom_hline(aes(yintercept = llposterior), lty=2) +
         # geom_label(data = data %>% left_join(true_log_likelihood, by = 'epidemic') %>% 
         #              select(iteration, true_log_likelihood) %>% filter(iteration == max(iteration)) %>% 
         #              unique(),
@@ -1408,7 +1410,7 @@ plot_trace <- function(var, filtered = F){
       #            aes(x = iteration/1000, y = true_log_likelihood),
       #            label = 'log-likelihood of\ntrue parameters', hjust=1)
     
-    p + p_filt + suppressWarnings(print(p2)) + plot_layout(nrow = 3)
+    p_filt + suppressWarnings(print(p2)) + plot_layout(nrow = 2)
     
   }else{
   

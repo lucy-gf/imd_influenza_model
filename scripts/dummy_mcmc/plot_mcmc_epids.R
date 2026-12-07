@@ -185,16 +185,16 @@ post_wide <- dcast.data.table(post_long,
                                 epidemic + season + year + subtype ~ name, value.var = 'value')
 
 #### RUN EPIDEMICS ####
-source('scripts','dummy_mcmc','plotting_scripts','run_posterior_epids.R')
+source(file.path('scripts','dummy_mcmc','plotting_scripts','run_posterior_epids.R'))
 
 #### IHRs AND IGPRs ####
-source('scripts','dummy_mcmc','plotting_scripts','posterior_igrps_ihrs.R')
+source(file.path('scripts','dummy_mcmc','plotting_scripts','posterior_igprs_ihrs.R'))
 
 #### FORMAT AND SAVE EPIDEMICS ####
-source('scripts','dummy_mcmc','plotting_scripts','format_epidemics.R')
+source(file.path('scripts','dummy_mcmc','plotting_scripts','format_epidemics.R'))
 
 #### PLOT FITTED EPIDEMICS #### 
-source('scripts','dummy_mcmc','plotting_scripts','plot_fitted_infections.R')
-source('scripts','dummy_mcmc','plotting_scripts','plot_fitted_subtypes.R')
-source('scripts','dummy_mcmc','plotting_scripts','plot_fitted_surveillance.R')
+source(file.path('scripts','dummy_mcmc','plotting_scripts','plot_fitted_infections.R'))
+source(file.path('scripts','dummy_mcmc','plotting_scripts','plot_fitted_subtypes.R'))
+source(file.path('scripts','dummy_mcmc','plotting_scripts','plot_fitted_surveillance.R'))
 

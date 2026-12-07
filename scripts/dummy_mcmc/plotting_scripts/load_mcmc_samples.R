@@ -43,15 +43,8 @@ read_and_get_samples <- function(i,
     
   }
   
-  # Code could have finished running in the days before
-  dates <- as.character(run_date_in - 0:6)
-  
   # files in directory
-  all_files <- list.files(path = gsub('mcmc_samples.rds',number_str_in,.args[9]))
-  
-  # files finishing on relevant dates
-  date_files <- c()
-  for(date in dates){date_files <- c(date_files, all_files[grepl(date, all_files)])}
+  date_files <- list.files(path = gsub('mcmc_samples.rds',number_str_in,.args[9]))
   
   # files with correct burn-in, thinning etc.
   date_files <- date_files[grepl(number_str_in, date_files)]
@@ -74,6 +67,21 @@ read_and_get_samples <- function(i,
   for(chain_job in chain_jobs){
     
     date_file <- date_files[grepl(paste0("CHAIN", chain_job, "_"), date_files)]
+    if(length(date_file) > 1){ # only use most recently saved file
+      
+      date_multiple <- gsub('mcmc_samples_','',
+           gsub(paste0("CHAIN", chain_job, "_"),"",
+                gsub(paste0("INDEX", i, "_"),"",
+                     gsub(paste0("_", saving_vector_str, ".rds"),"",
+                          gsub(paste0(number_str_in, "_"),"",date_file)))))
+      
+      date_multiple <- as.Date(date_multiple, format = '%Y-%m-%d')
+      date_keep <- max(date_multiple)
+      
+      date_file <- date_file[which(grepl(date_keep, date_file))]
+      
+    }
+    # if still multiple files:
     if(length(date_file) != 1){stop(paste0('Too many eligible data files (', chain_job, ': ', date_file[1], ')'))}
     
     dat <- tryCatch(expr = suppressWarnings(readRDS(gsub('mcmc_samples.rds',paste0(number_str_in,'/',date_file),.args[9]))),
@@ -185,7 +193,7 @@ message('\n', length(total_fitted_pars),' fitted parameters, ',
 epids_actual <- n_distinct(mcmc_samples$epidemic)
 if(3 %in% unique(mcmc_samples$epidemic)){epids_actual <- epids_actual - 17/38}
 total_actual_fitted_pars <- (ncol(mcmc_samples) - 8)*epids_actual
-message('\n', total_actual_fitted_pars,' posteriors in the mcmc_samples file.\n', sep = '') # TODO Fix this when not all pars fitted
+# message('\n', total_actual_fitted_pars,' posteriors in the mcmc_samples file.\n', sep = '') # TODO Fix this when not all pars fitted
 
 message('\n', n_distinct(mcmc_samples$epidemic),' seasons in the mcmc_samples file.\n', sep = '')
 message('\n', mcmc_samples %>% group_by(epidemic) %>% 
