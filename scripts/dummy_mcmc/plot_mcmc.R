@@ -121,10 +121,24 @@ unknown_pars <- readRDS(.args[7])
 ## true epid parameters being fitted
 epid_pars <- readRDS(.args[8])
 
+# remove one set of care rates if in a two epidemic season AND care rates are only season-specific
+if(!SUBTYPE_SPEC_RATES){
+  
+  epid_pars <- epid_pars %>% #filter(!(grepl('_rate_', name) & epidemic_of_season == 1)) %>% 
+    mutate(joining_name = case_when(grepl('_rate_', joining_name) ~ gsub('_epid_1|_epid_2','',joining_name),
+                                    T ~ joining_name),
+           name = case_when(grepl('_rate_', name) ~ gsub('_epid_1|_epid_2','',name),
+                                    T ~ name))
+  
+}
+
+
 #### MCMC SAMPLES #### 
+message('\n------------\nLoading MCMC samples\n------------')
 source(file.path('scripts','dummy_mcmc','plotting_scripts','load_mcmc_samples.R'))
 
 #### ADD FIXED PARS #### 
+message('\n------------\nAdding fixed parameters\n------------')
 source(file.path('scripts','dummy_mcmc','plotting_scripts','add_fixed_pars.R'))
 
 #### FILTER #### 
@@ -152,6 +166,7 @@ mcmc_samples_filtered <- if(save_all_flag){
 }
 
 #### ADD R_EFF #### 
+message('\n------------\nAdding Reff\n------------')
 source(file.path('scripts','dummy_mcmc','plotting_scripts','add_reff.R'))
 
 posterior_cols <- c(posterior_cols, 'Reff_epid_1', 'Reff_epid_2')
@@ -178,15 +193,18 @@ mcmc_samples_filtered_burned <- if(save_all_flag){
 # }
 
 #### CALCULATE PRIOR DISTRIBUTIONS #### 
+message('\n------------\nAdding prior distributions\n------------')
 source(file.path('scripts','dummy_mcmc','plotting_scripts','calc_priors.R'))
 
 #### PLOT TRACE, LOG-LIKELIHOOD, DENSITY #### 
+message('\n------------\nPlotting posteriors\n------------')
 source(file.path('scripts','dummy_mcmc','plotting_scripts','main_mcmc_plots.R'))
 
 #### PAIRWISE PLOTS (NOT RUNNING RN) ####
 #source(file.path('scripts','dummy_mcmc','plotting_scripts','pairwise_plots.R'))
 
 #### SAVE DATA ####
+message('\n------------\nSaving data\n------------')
 write_rds(mcmc_samples_filtered_burned, gsub('.rds',
                                              paste0('_',saving_vector_str,'.rds'),
                                              .args[length(.args)]))

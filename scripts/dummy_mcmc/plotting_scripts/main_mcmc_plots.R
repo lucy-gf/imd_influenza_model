@@ -46,19 +46,23 @@ coverage_tab <- mcmc_samples_filtered_burned %>%
               rename(name = joining_name), by = c('epidemic','name')) %>% 
   ungroup() %>% 
   mutate(in_interval = ((true_value >= lower) & (true_value <= upper))) %>% drop_na() %>% 
-  mutate(epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name)))) %>% 
+  mutate(epidemic_of_season = suppressWarnings(case_when(substr(name, nchar(name) - 1, nchar(name)) %in% c("_1","_2") ~ 
+                                                           as.numeric(substr(name, nchar(name), nchar(name))),
+                                                         T ~ 1))) %>% 
   left_join(subtype_seasons, by = c('epidemic','epidemic_of_season')) %>% 
+  mutate(subtype = suppressWarnings(case_when(substr(name, nchar(name) - 1, nchar(name)) %in% c("_1","_2") ~ subtype,
+                                              T ~ "-"))) %>% 
   mutate(name = gsub('_1|_2','',name), interval = paste0('(',round(lower,3), ', ', round(upper,3),')'),
          median_posterior = round(median_posterior, 3)) %>% 
   select(season, subtype, name, true_value, median_posterior, interval, in_interval) %>% 
-  arrange(season, subtype, name)
+  arrange(season, subtype, name) %>% unique()
 
 write_csv(coverage_tab, 
           gsub('.rds','_coverage.csv',.args[length(.args)]))
 
 ## PLOT RISK RATIOS ##
 
-if(!output_details_file$risk_ratios_fixed){
+if(!output_details_file$risk_ratios_fixed & F){
   
   risk_ratios <- mcmc_samples_filtered_burned %>% 
     select(job, chain, iteration, epidemic, contains('care_rate')) %>% 

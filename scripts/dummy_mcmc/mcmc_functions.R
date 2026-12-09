@@ -139,9 +139,10 @@ run_mcmc_inference <- function(
       broad_ages))[broad_age.x == broad_age.y,]
     care_rate_age_df_1[, c('broad_age.x','broad_age.y') := NULL]
     
+    n_tot <- length(pars_merged)
     imd_spline_pars <- data.table(
-      primary = pars_merged[1:2 + n_subtypes*n_pars_merged_per_subtype],
-      secondary = pars_merged[3:4 + n_subtypes*n_pars_merged_per_subtype]
+      primary = pars_merged[(n_tot - 3):(n_tot - 2)],
+      secondary = pars_merged[(n_tot - 1):(n_tot)]
     )
     rel_imd_rep_rates <- data.frame(imd_quintile = 1:5,
                                     rel_primary_rates = imd_spline(imd_spline_pars$primary),
@@ -769,7 +770,7 @@ run_mcmc_inference <- function(
   # set up priors and lower/upper bounds
   {
   # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
-  beta_constrainer <- 500 #200
+  beta_constrainer <- 10
   prim_beta  <- if(primary_fitted){
     beta_pars(initial_parameters[which(grepl('primary_care',names(parameters_to_fit)[parameters_to_fit]))[1]], beta_constrainer)
     }else{
@@ -1110,7 +1111,7 @@ make_priors <- function(){
     # set up priors and lower/upper bounds
     {
       # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
-      beta_constrainer <- 500 #200
+      beta_constrainer <- 10
       prim_beta  <- beta_pars(
         (est_health_ratios %>% filter(index == season))$prim,
         beta_constrainer)
@@ -1244,7 +1245,7 @@ plot_trace <- function(var, filtered = F){
     filter(name == var) %>% 
     select(epidemic, epidemic_of_season, season, subtype, name, true_value)
   
-  if(!grepl('imd_spline|logposterior', var)){
+  if(!(var %in% colnames(data))){
     
     var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
     
@@ -1304,8 +1305,7 @@ plot_trace <- function(var, filtered = F){
               axis.text=element_blank(),
               axis.ticks.x=element_blank(),
               axis.ticks.y=element_blank())
-        
-    }
+        }
     
   }else{
     
@@ -1430,6 +1430,41 @@ plot_trace <- function(var, filtered = F){
         facet_grid(.~season) +
         theme_lg() + labs(y = var_label) +
         theme(legend.position = 'none') + labs(x = 'Iteration (1000s)')
+      
+      # remove seasons unless plotting IGPR/IHR
+      if(grepl('_rate_', var)){
+        
+        prior_plot <- priors_d %>% 
+          filter(variable == var) %>% mutate(facet='prior') %>% 
+          ggplot() +
+          geom_area(aes(x = x, y = y, fill = as.factor(index), 
+                        group = index),
+                    alpha = 0.8) +
+          theme_lg() + coord_flip() + labs(x='',y='') +
+          scale_fill_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
+          scale_color_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
+          facet_grid(.~facet) +
+          theme(axis.title=element_blank(),
+                axis.text=element_blank(),
+                axis.ticks.x=element_blank(),
+                axis.ticks.y=element_blank()) + 
+          theme(legend.position = 'none')
+        
+      }else{
+        
+        prior_plot <- priors_d %>% 
+          select(!index) %>% unique() %>% 
+          filter(variable == var) %>% mutate(facet='prior') %>% 
+          ggplot() +
+          geom_area(aes(x = x, y = y),
+                    fill = '#FFADC6') +
+          theme_lg() + coord_flip() + labs(x='',y='') +
+          facet_grid(.~facet) +
+          theme(axis.title=element_blank(),
+                axis.text=element_blank(),
+                axis.ticks.x=element_blank(),
+                axis.ticks.y=element_blank())
+      }
       
     }
     

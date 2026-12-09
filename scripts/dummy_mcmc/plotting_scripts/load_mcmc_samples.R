@@ -29,11 +29,17 @@ read_and_get_samples <- function(i,
     # if in 2025/26, add blank parameters
     if(i == 3){
       NC <- ncol(samp)
-      NP <- NC - 6
+      NIMD <- ifelse(output_details_file$saving_vector[6], 4, 0) # how many IMD spline pars?
+      NCARE_INDIV <- ifelse(output_details_file$risk_ratios_fixed, 3, 6) # how many care pars?
+      NPRIM <- ifelse(output_details_file$saving_vector[4], NCARE_INDIV, 0) # how many primary care pars?
+      NSEC <- ifelse(output_details_file$saving_vector[5], NCARE_INDIV, 0) # how many secondary care pars?
+      N_LL <- 6 # how many log-likelihood columns?
+      NP <- NC - N_LL - NIMD # how many subtype-specific pars to add as blanks?
+      if(!SUBTYPE_SPEC_RATES){NP <- NP - NPRIM - NSEC}
       samp <- cbind(samp[, 1:NP], 
                     matrix(0, ncol = NP, nrow = nrow(samp)),
                     samp[, (NP + 1):NC])
-      colnames(samp) <- c(paste0('par ', 1:(2*NP)), colnames(samp)[(2*NP + 1):ncol(samp)])
+      colnames(samp) <- c(paste0('par ', 1:(NP + NC - N_LL)), colnames(samp)[((NP + NC - N_LL) + 1):ncol(samp)])
     }
     
     samp[, job := chain_job]
@@ -113,7 +119,7 @@ read_and_get_samples <- function(i,
 
 # load most recently run settings (burn in, thinning, samples)
 
-output_details_file <- readRDS(gsub('.rds', paste0('_', in_string,'.rds'), .args[9]))
+output_details_file <- readRDS(.args[9]) #readRDS(gsub('.rds', paste0('_', in_string,'.rds'), .args[9]))
 number_str <- output_details_file$x[1]
 run_date <- output_details_file$date
 save_all_flag <- output_details_file$save_all
@@ -121,6 +127,8 @@ merge_flag <- output_details_file$using_previous_pars
 if(merge_flag){
   merging_run <- output_details_file$previous_pars
 }
+
+SUBTYPE_SPEC_RATES <- output_details_file$subtype_specific_care_rates
 
 saving_vector_str <- paste(output_details_file$saving_vector,collapse='')
 

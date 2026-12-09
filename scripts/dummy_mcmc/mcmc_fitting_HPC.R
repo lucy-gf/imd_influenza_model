@@ -340,7 +340,7 @@ if(ncol(initial_parameters_in) != sum(pars_to_fit)){stop('initial_parameters_in 
 ## MCMC pars
 burn_in <- 0
 thinning_value <- 100
-n_samples <- 500
+n_samples <- 200
 
 number_string <- paste0(burn_in,'_',thinning_value,'_',n_samples)
 

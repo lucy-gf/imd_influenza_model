@@ -145,7 +145,17 @@ calc_true_llikelihood <- function(epidemic_index,
   TWO_SUBTYPES <- (n_subtypes == 2)
   
   ## TRUE MCMC VALUES
-  mcmc_true_values <- readRDS(file.path("data", "dummy_data", "mcmc_true_values.rds")) %>% 
+  mcmc_true_values <- readRDS(file.path("data", "dummy_data", "mcmc_true_values.rds"))
+  
+  ## ARE IGPRs/IHRs season- or subtype-season specific?
+  nrow_pcrcl <- nrow(mcmc_true_values %>% filter(grepl('primary_care_rate_children_low',name)) %>% select(season, value) %>% unique())
+  SUBTYPE_SPEC_RATES <- NA
+  if(nrow_pcrcl == 3){SUBTYPE_SPEC_RATES <- F}
+  if(nrow_pcrcl == 5){SUBTYPE_SPEC_RATES <- T}
+  if(is.na(SUBTYPE_SPEC_RATES)){stop('SUBTYPE_SPEC_RATES is NA')}
+  
+  # filter to this season
+  mcmc_true_values <- mcmc_true_values %>% 
     filter(season == season_i, name != 'Reff') 
   
   # remove one set of imd splines if in a two epidemic season
@@ -154,8 +164,19 @@ calc_true_llikelihood <- function(epidemic_index,
                                                         epidemic_of_season == 1))
   }
   
+  # remove one set of care rates if in a two epidemic season AND care rates are only season-specific
+  if(!SUBTYPE_SPEC_RATES){
+    
+    if(TWO_SUBTYPES){ mcmc_true_values <- mcmc_true_values %>% filter(!(grepl('_rate_', name) &
+                                                                          epidemic_of_season == 1)) }
+    
+    mcmc_true_values <- mcmc_true_values %>% 
+      mutate(joining_name = case_when(grepl('_rate_', joining_name) ~ gsub('_epid_1|_epid_2','',joining_name),
+                                      T ~ joining_name))
+  }
+  
   if(RISK_RATIOS_FIXED){
-    mcmc_true_values <- mcmc_true_values %>% filter(!grepl('_high', name))
+    mcmc_true_values <- mcmc_true_values %>% filter(!grepl('_high', name)) 
   }
   
   ## POPULATION DATA
@@ -201,11 +222,11 @@ calc_true_llikelihood <- function(epidemic_index,
   # parameter names
   subtype_parameter_names <- c('transmissibility',
                                'children_susceptibility','adults_susceptibility','older_adults_susceptibility',
-                               'init_infected',
-                               'primary_care_rate_children_low','primary_care_rate_adults_low','primary_care_rate_older_adults_low',
-                               'primary_care_rate_children_high','primary_care_rate_adults_high','primary_care_rate_older_adults_high',
-                               'secondary_care_rate_children_low','secondary_care_rate_adults_low','secondary_care_rate_older_adults_low',
-                               'secondary_care_rate_children_high','secondary_care_rate_adults_high','secondary_care_rate_older_adults_high')
+                               'init_infected')
+  care_rate_names <- c('primary_care_rate_children_low','primary_care_rate_adults_low','primary_care_rate_older_adults_low',
+                       'primary_care_rate_children_high','primary_care_rate_adults_high','primary_care_rate_older_adults_high',
+                       'secondary_care_rate_children_low','secondary_care_rate_adults_low','secondary_care_rate_older_adults_low',
+                       'secondary_care_rate_children_high','secondary_care_rate_adults_high','secondary_care_rate_older_adults_high')
   imd_spline_names <- c('imd_spline_primary_1','imd_spline_primary_2','imd_spline_secondary_1','imd_spline_secondary_2')
   
   # if risk ratios are fixed, only 3 parameters to fit for each
@@ -215,26 +236,48 @@ calc_true_llikelihood <- function(epidemic_index,
   }
   
   # make pars_to_fit input
-  subtype_pars_to_fit <- c(trans_fit,
-                           rep(susc_fit, 3),
-                           init_fit,
-                           rep(primary_fit, N_IGPR_VARS),
-                           rep(secondary_fit, N_IHR_VARS))
-  
-  pars_to_fit <- subtype_pars_to_fit
-  names_pars_to_fit <- paste0(subtype_parameter_names, '_epid_1')
-  
-  if(TWO_SUBTYPES){
-    pars_to_fit <- c(pars_to_fit, subtype_pars_to_fit)
-    names_pars_to_fit <- c(names_pars_to_fit,
-                           paste0(subtype_parameter_names, '_epid_2'))
+  if(SUBTYPE_SPEC_RATES){
+    subtype_pars_to_fit <- c(trans_fit,
+                             rep(susc_fit, 3),
+                             init_fit,
+                             rep(primary_fit, N_IGPR_VARS),
+                             rep(secondary_fit, N_IHR_VARS))
+    
+    pars_to_fit <- subtype_pars_to_fit
+    names_pars_to_fit <- paste0(c(subtype_parameter_names, care_rate_names), '_epid_1')
+    
+    if(TWO_SUBTYPES){
+      pars_to_fit <- c(pars_to_fit, subtype_pars_to_fit)
+      names_pars_to_fit <- c(names_pars_to_fit,
+                             paste0(c(subtype_parameter_names, care_rate_names), '_epid_2'))
+    }
+    
+    pars_to_fit <- c(pars_to_fit, rep(imd_spline_fit, 4))
+    names_pars_to_fit <- c(names_pars_to_fit, imd_spline_names)
+    names(pars_to_fit) <- names_pars_to_fit  
+  }else{
+    subtype_pars_to_fit <- c(trans_fit,
+                             rep(susc_fit, 3),
+                             init_fit)
+    
+    pars_to_fit <- subtype_pars_to_fit
+    names_pars_to_fit <- paste0(c(subtype_parameter_names), '_epid_1')
+    
+    if(TWO_SUBTYPES){
+      pars_to_fit <- c(pars_to_fit, subtype_pars_to_fit)
+      names_pars_to_fit <- c(names_pars_to_fit,
+                             paste0(c(subtype_parameter_names), '_epid_2'))
+    }
+    
+    pars_to_fit <- c(pars_to_fit, rep(primary_fit, N_IGPR_VARS),
+                     rep(secondary_fit, N_IHR_VARS),
+                     rep(imd_spline_fit, 4))
+    names_pars_to_fit <- c(names_pars_to_fit, care_rate_names, imd_spline_names)
+    names(pars_to_fit) <- names_pars_to_fit  
   }
   
-  pars_to_fit <- c(pars_to_fit, rep(imd_spline_fit, 4))
-  names_pars_to_fit <- c(names_pars_to_fit, imd_spline_names)
-  names(pars_to_fit) <- names_pars_to_fit
-  
   ## set true value vector
+  if(any(mcmc_true_values$joining_name != names_pars_to_fit)){stop('Names of vectors mismatch')}
   true_values_in <- mcmc_true_values$value 
   if(length(pars_to_fit) != length(true_values_in)){stop('True value vector wrong length!')}
   true_values_in[pars_to_fit] <- NA
@@ -268,6 +311,7 @@ calc_true_llikelihood <- function(epidemic_index,
     save_all = save_all_flag,
     parameters_to_fit = pars_to_fit,
     true_values = true_values_in,
+    subtype_spec_rates = SUBTYPE_SPEC_RATES,
     n_samples = n_samples,
     nburn = burn_in,
     thinning = thinning_value,
