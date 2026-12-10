@@ -161,13 +161,16 @@ for(i in 1:nrow(subtype_seasons)){
 
 epid_pars <- epid_pars %>% pivot_longer(!c(epidemic,subtype,season,year)) 
 
+non_subtype_specific <- 'imd_spline'
+if(!SUBTYPE_SPEC_RATES){non_subtype_specific <- paste0(non_subtype_specific, '|_care_rate_')}
+
 epid_pars <- epid_pars %>% 
   left_join(subtype_seasons, by = c('epidemic','season','subtype','year')) %>% 
   mutate(par_name = case_when(
-    grepl('imd_spline', name) ~ paste0(name, '_', year),
+    grepl(non_subtype_specific, name) ~ paste0(name, '_', year),
     T ~ paste0(name, '_', year, '_', subtype)),
     joining_name =  case_when(
-      grepl('imd_spline', name) ~ name,
+      grepl(non_subtype_specific, name) ~ name,
       T ~ paste0(name, '_epid_', epidemic_of_season)))
 
 write_rds(epid_pars, .args[6])

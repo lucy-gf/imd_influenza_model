@@ -121,18 +121,6 @@ unknown_pars <- readRDS(.args[7])
 ## true epid parameters being fitted
 epid_pars <- readRDS(.args[8])
 
-# remove one set of care rates if in a two epidemic season AND care rates are only season-specific
-if(!SUBTYPE_SPEC_RATES){
-  
-  epid_pars <- epid_pars %>% #filter(!(grepl('_rate_', name) & epidemic_of_season == 1)) %>% 
-    mutate(joining_name = case_when(grepl('_rate_', joining_name) ~ gsub('_epid_1|_epid_2','',joining_name),
-                                    T ~ joining_name),
-           name = case_when(grepl('_rate_', name) ~ gsub('_epid_1|_epid_2','',name),
-                                    T ~ name))
-  
-}
-
-
 #### MCMC SAMPLES #### 
 message('\n------------\nLoading MCMC samples\n------------')
 source(file.path('scripts','dummy_mcmc','plotting_scripts','load_mcmc_samples.R'))

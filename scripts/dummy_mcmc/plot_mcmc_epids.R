@@ -141,8 +141,10 @@ epid_pars <- readRDS(.args[8])
 
 # data frame helpful for merging parameters later
 par_name_df <- epid_pars %>% 
+  mutate(joining_name = case_when(grepl('epid_', joining_name) ~ joining_name, 
+                              T ~ paste0(joining_name, '_epid_', epidemic_of_season))) %>% 
   select(epidemic, season, subtype, year, name, par_name, joining_name) %>% unique() %>% 
-  rename(variable = joining_name)
+  rename(variable = joining_name) 
 
 #### LOAD IN MCMC POSTERIOR DATA ####
 saving_vector_str <- unname(unlist(read_csv(gsub('mcmc_posteriors.rds','saving_vec.csv',.args[9]))$saving_vector_str))
@@ -162,9 +164,7 @@ mcmc_samples_f_f <- mcmc_samples_filtered_burned[iteration %in% iters_select, ]
 
 # make unique IDs across multiple seasons
 mcmc_samples_f_f[, chain_it_id := paste0(chain, '_', iteration)]
-mcmc_samples_f_f[, c('chain','iteration') := NULL]
-
-admin_cols <- c('logposterior','loglikelihood','logprior','chain_it_id','epidemic')
+mcmc_samples_f_f[, c('job','chain','iteration') := NULL]
 
 # remove high risk if this wasn't fitted
 RISK_RATIOS_FIXED <- 1 - any(grepl('high',colnames(mcmc_samples_f_f)))
@@ -172,11 +172,27 @@ if(RISK_RATIOS_FIXED){
   par_name_df <- par_name_df %>% filter(!grepl('high',name))
 }
 
+# are IGPRs and IHRs subtype-specific?
+SUBTYPE_SPEC_RATES <- any(grepl('high_epid_1',colnames(mcmc_samples_f_f)))
+
 # removing any subtype-seasons which don't align with true data
 # (i.e. don't care about epidemic 2 in 2025)
 
+mcmc_samples_f_f <- mcmc_samples_f_f %>% select(!contains('log')) %>% select(!contains('likelihood'))
+admin_cols <- c('chain_it_id','epidemic')
+
 post_long <- melt.data.table(mcmc_samples_f_f, 
-                             id.vars = admin_cols)[par_name_df[par_name_df$epidemic %in% unique(mcmc_samples_f_f$epidemic),], 
+                             id.vars = admin_cols)
+
+double_up_str <- 'imd_spline'
+if(!SUBTYPE_SPEC_RATES){double_up_str <- paste0(double_up_str, '|care_rate_')}
+post_long_var_1 <- post_long[variable %like% double_up_str]
+post_long_var_2 <- post_long[variable %like% double_up_str & epidemic != 3]
+post_long_var <- rbind(post_long_var_1[, variable := paste0(variable, '_epid_1')],
+                       post_long_var_2[, variable := paste0(variable, '_epid_2')])
+post_long <- rbind(post_long[!(variable %like% double_up_str)], post_long_var)
+
+post_long <- post_long[par_name_df[par_name_df$epidemic %in% unique(mcmc_samples_f_f$epidemic),], 
                                                    on = c('epidemic','variable')]
 
 # make wide again

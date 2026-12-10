@@ -28,8 +28,18 @@ age_risk_rates <- rep_rates %>%
          risk_level = case_when(grepl('low', name) ~ 'low', T ~ 'high'),
          broad_age = case_when(grepl('children', name) ~ 'children', 
                                grepl('older_adults', name) ~ 'older_adults', 
-                               T ~ 'adults'),
-         epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name)))) %>% 
+                               T ~ 'adults'))
+
+if(SUBTYPE_SPEC_RATES){
+  age_risk_rates <- age_risk_rates %>% mutate(
+    epidemic_of_season = as.numeric(substr(name, nchar(name), nchar(name)))) 
+}else{
+  age_risk_rates <- rbind(age_risk_rates %>% mutate(epidemic_of_season = 1),
+                          age_risk_rates %>% mutate(epidemic_of_season = 2)) %>% 
+    filter(!(epidemic == 3 & epidemic_of_season == 2))
+}
+
+age_risk_rates <- age_risk_rates %>% 
   select(!name) %>% 
   left_join(subtype_seasons, by = c('epidemic','epidemic_of_season')) %>% 
   filter(!is.na(subtype)) # e.g. removing epidemic 2 of 2025
@@ -57,6 +67,9 @@ mcmc_surveillance_rates_w$broad_age <- factor(
 # only if IHR/IGPR pars are fitted
 if(nrow(mcmc_samples_filtered_burned %>% select(epidemic, contains('imd_spline'), contains('_rate')) %>% unique()) != 3){
   
+  care_join_pars <- c('risk_level', 'imd_quintile', 'broad_age', 'name', 'season')
+  if(SUBTYPE_SPEC_RATES){care_join_pars <- c(care_join_pars, 'subtype')}
+  
   hc_rates_fitted <- mcmc_surveillance_rates_w %>% 
     pivot_longer(c(primary_rate, secondary_rate)) %>% 
     group_by(season, risk_level, broad_age, imd_quintile, name, epidemic_of_season, subtype) %>% 
@@ -71,7 +84,7 @@ if(nrow(mcmc_samples_filtered_burned %>% select(epidemic, contains('imd_spline')
                        secondary_rate = hosp_rate) %>% 
                 pivot_longer(c(primary_rate, secondary_rate)) %>% 
                 rename(true_value = value) %>% mutate(imd_quintile = as.factor(imd_quintile)), 
-              by = c('risk_level', 'imd_quintile', 'broad_age', 'name', 'subtype', 'season'))
+              by = care_join_pars)
   
   hc_rates_fitted$broad_age <- factor(
     hc_rates_fitted$broad_age, 

@@ -1529,7 +1529,7 @@ plot_density <- function(var, filtered = T){
     filter(name == var) %>% 
     select(epidemic, epidemic_of_season, season, subtype, name, true_value)
   
-  if(!grepl('imd_spline', var)){
+  if(!(var %in% colnames(data))){
     
     var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
     
@@ -1606,7 +1606,7 @@ plot_density_2 <- function(var, filtered = T,
   
   height_errorbar <- 100
   
-  if(!grepl('imd_spline', var)){
+  if(!(var %in% colnames(data))){
     
     var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
     
