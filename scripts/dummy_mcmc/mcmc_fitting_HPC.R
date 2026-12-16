@@ -340,7 +340,7 @@ if(ncol(initial_parameters_in) != sum(pars_to_fit)){stop('initial_parameters_in 
 ## MCMC pars
 burn_in <- 0
 thinning_value <- 100
-n_samples <- 200
+n_samples <- 1000
 
 number_string <- paste0(burn_in,'_',thinning_value,'_',n_samples)
 
@@ -454,6 +454,7 @@ write_rds(list(x=number_string,
                pars_to_fit = pars_to_fit,
                saving_vector = saving_vector,
                risk_ratios_fixed = RISK_RATIOS_FIXED,
+               subtype_specific_care_rates = SUBTYPE_SPEC_RATES,
                using_previous_pars = PREVIOUS_PARS,
                previous_pars = if(PREVIOUS_PARS){previous_run$x}else{NULL},
                previous_pars_date = if(PREVIOUS_PARS){previous_run$date}else{NULL},

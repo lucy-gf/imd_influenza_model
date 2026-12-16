@@ -83,6 +83,29 @@ fitted_and_obs_proportions %>%
   scale_fill_manual(values = subtype_colors, labels = subtype_names) +
   labs(y = 'Proportion of infections (median and 95% CrI)', col = '', fill = '', size = 'Total weekly\nUKHSA tests', x='')
 
+fitted_and_obs_proportions %>% 
+  filter(!is.na(season)) %>%
+  left_join(epids_subtype_agg %>% group_by(subtype, date) %>% 
+              summarise(mean_infections = mean(infections)) %>% 
+              group_by(subtype) %>% mutate(max_infections = max(mean_infections)),
+            by = c('date','subtype')) %>% 
+  ggplot() + 
+  geom_bar(aes(date, mean_infections/max_infections), width = 7,
+           position = 'stack', stat = 'identity', alpha = 1, fill = 'white') +
+  geom_bar(aes(date, mean_infections/max_infections, fill = subtype), width = 7,
+           position = 'stack', stat = 'identity', alpha = 0.3) +
+  geom_ribbon(aes(date, ymin = l, ymax = u, fill = subtype), alpha = 0.3) +
+  geom_line(aes(date, median, col = subtype, group = season), lwd = 0.8) +
+  geom_line(aes(date, proportion, col = subtype, group = season), lwd = 0.4, lty = 2) +
+  geom_point(aes(date, proportion, col = subtype, size = total_tests)) +
+  theme_lg() +
+  facet_grid(subtype ~ .) +
+  scale_size_continuous(range = c(0.2, 4)) + 
+  scale_x_date(breaks = "1 month", labels=date_format("%b\n%y")) +
+  scale_color_manual(values = subtype_colors, labels = subtype_names) +
+  scale_fill_manual(values = subtype_colors, labels = subtype_names) +
+  labs(y = 'Proportion of infections (median and 95% CrI)', col = '', fill = '', size = 'Total weekly\nUKHSA tests', x='')
+
 ggsave(gsub('data/posterior_epidemics.rds',figure_filename('subtype_proportions'),.args[length(.args)]),
        width = 16, height = 8)
 

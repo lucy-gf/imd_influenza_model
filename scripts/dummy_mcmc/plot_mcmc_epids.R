@@ -34,7 +34,7 @@ source(file.path('scripts','dummy_mcmc','mcmc_functions.R'))
 set.seed(60)
 
 figure_filename <- function(string){
-  paste0('figures/dummy_mcmc/epidemics/',string,'_',saving_vector_str,'.png')
+  paste0('figures/dummy_mcmc/epidemics/',saving_vector_str,'/',string,'_',saving_vector_str,'.png')
 }
 
 #### LOAD DATA ####
@@ -197,8 +197,7 @@ post_long <- post_long[par_name_df[par_name_df$epidemic %in% unique(mcmc_samples
 
 # make wide again
 post_wide <- dcast.data.table(post_long,
-                              logposterior + loglikelihood + logprior + chain_it_id + 
-                                epidemic + season + year + subtype ~ name, value.var = 'value')
+                              chain_it_id + epidemic + season + year + subtype ~ name, value.var = 'value')
 
 #### RUN EPIDEMICS ####
 source(file.path('scripts','dummy_mcmc','plotting_scripts','run_posterior_epids.R'))

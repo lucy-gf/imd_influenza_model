@@ -119,7 +119,10 @@ read_and_get_samples <- function(i,
 
 # load most recently run settings (burn in, thinning, samples)
 
-output_details_file <- readRDS(.args[9]) #readRDS(gsub('.rds', paste0('_', in_string,'.rds'), .args[9]))
+output_details_file <- if(manual_filename){
+  readRDS(gsub('.rds', paste0('_', in_string,'.rds'), .args[9]))
+}else{readRDS(.args[9])} 
+
 number_str <- output_details_file$x[1]
 run_date <- output_details_file$date
 save_all_flag <- output_details_file$save_all
@@ -128,7 +131,8 @@ if(merge_flag){
   merging_run <- output_details_file$previous_pars
 }
 
-SUBTYPE_SPEC_RATES <- output_details_file$subtype_specific_care_rates
+# TODO Set this back to automatic for any future runs
+SUBTYPE_SPEC_RATES <- F #output_details_file$subtype_specific_care_rates
 
 saving_vector_str <- paste(output_details_file$saving_vector,collapse='')
 
@@ -139,7 +143,7 @@ message('\n------------\nFitted parameters: ',saving_vector_str,'\n------------\
 if(merge_flag){message('\n------------\nMerge with previous run (', merging_run,')\n------------\n',sep='')}
 
 figure_filename <- function(string){
-  paste0('figures/dummy_mcmc/parameters/',string,'_',saving_vector_str,'.png')
+  paste0('figures/dummy_mcmc/parameters/',saving_vector_str,'/',string,'_',saving_vector_str,'.png')
 }
 
 # was it run on the HPC? The files saved differently

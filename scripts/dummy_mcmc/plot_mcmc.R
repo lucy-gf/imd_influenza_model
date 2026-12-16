@@ -33,8 +33,13 @@ source(file.path('scripts','dummy_mcmc','mcmc_functions.R'))
 
 set.seed(60)
 
-# manually set for now since flagging introduced
-in_string <- '0_100_500_110100'
+# manually set for now since flagging introduced (can turn on or off)
+in_string <- '0_100_1000_110111'
+manual_filename <- T
+
+figure_filename <- function(string){
+  paste0('figures/dummy_mcmc/parameters/',saving_vector_str,'/',string,'_',saving_vector_str,'.png')
+}
 
 #### LOAD DATA ####
 
@@ -132,7 +137,9 @@ source(file.path('scripts','dummy_mcmc','plotting_scripts','add_fixed_pars.R'))
 #### FILTER #### 
 burn_in <- as.numeric(strsplit(number_str, split = '_')[[1]][1])
 thinning_value <- as.numeric(strsplit(number_str, split = '_')[[1]][2])
-n_samples <- (max(mcmc_samples$iteration) - burn_in)/thinning_value
+n_samples <- if(save_all_flag){(max(mcmc_samples$iteration) - burn_in)/thinning_value}else{
+  max(mcmc_samples$iteration)
+}
 
 ## print acceptance rates
 for(epid in unique(mcmc_samples$epidemic)){
@@ -164,8 +171,8 @@ mcmc_samples_filtered_burned <- if(save_all_flag){
   ## filter past burn-in
   mcmc_samples_filtered[iteration > burn_in,]#[, iteration := 1:n_samples, .(chain, epidemic)]
 }else{
-  copy(mcmc_samples_filtered)
-  # mcmc_samples_filtered[iteration > 3e5,] # manually add 100,000 burn in
+  # copy(mcmc_samples_filtered)
+  mcmc_samples_filtered[iteration > 0.6*max(iteration),] # manually add 100,000 burn in
 }
 
 ## old code to shorten the chain of another run
@@ -199,4 +206,9 @@ write_rds(mcmc_samples_filtered_burned, gsub('.rds',
 write_csv(data.table(saving_vector_str), 
           gsub('mcmc_posteriors.rds',
                'saving_vec.csv',.args[length(.args)]))
+
+#### RUN AND PLOT EPIDEMICS ####
+message('\n------------\nRunning and plotting epidemics\n------------')
+source(file.path('scripts','dummy_mcmc','plot_mcmc_epids.R'))
+
 

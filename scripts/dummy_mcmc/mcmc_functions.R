@@ -1111,7 +1111,7 @@ make_priors <- function(){
     # set up priors and lower/upper bounds
     {
       # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
-      beta_constrainer <- 10
+      beta_constrainer <- 1000
       prim_beta  <- beta_pars(
         (est_health_ratios %>% filter(index == season))$prim,
         beta_constrainer)
@@ -1249,9 +1249,10 @@ plot_trace <- function(var, filtered = F){
     
     var_column <- colnames(data)[substr(colnames(data), 1, nchar(colnames(data)) - 7) == var]
     
-    ylim_vec <- (priors_d %>% 
-      filter(variable == var))$x
-    ylim_vec <- c(min(ylim_vec), max(ylim_vec))
+    range_data <- c(unlist(c(data %>% select(contains(var)))), (priors_d %>% 
+                                         select(!index) %>% unique() %>% 
+                                         filter(variable == var, y > 1e-20))$x)
+    ylim_vec <- c(min(range_data), max(range_data))
       
     p <- data %>%
       select(iteration, epidemic, chain, job, !!!syms(var_column)) %>% 
@@ -1284,7 +1285,7 @@ plot_trace <- function(var, filtered = F){
         theme_lg() + coord_flip() + labs(x='',y='') +
         scale_fill_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
         scale_color_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
-        facet_grid(.~facet) +
+        facet_grid(.~facet) + ylim(ylim_vec) +
         theme(axis.title=element_blank(),
               axis.text=element_blank(),
               axis.ticks.x=element_blank(),
@@ -1300,7 +1301,7 @@ plot_trace <- function(var, filtered = F){
         geom_area(aes(x = x, y = y),
                   fill = '#FFADC6') +
         theme_lg() + coord_flip() + labs(x='',y='') +
-        facet_grid(.~facet) +
+        facet_grid(.~facet) + ylim(ylim_vec) +
         theme(axis.title=element_blank(),
               axis.text=element_blank(),
               axis.ticks.x=element_blank(),
@@ -1359,15 +1360,16 @@ plot_trace <- function(var, filtered = F){
       delta <- data.frame(delta)
       
       p2 <- data %>% select(iteration, epidemic, chain,
-                      logprior, gp_likelihood, hospital_likelihood,
+                      loglikelihood, logprior, gp_likelihood, hospital_likelihood,
                       subtype_likelihood) %>%
-        pivot_longer(!c(iteration,epidemic,chain)) %>%
+        pivot_longer(!c(iteration,epidemic,chain,loglikelihood)) %>%
         left_join(epid_pars_joining, by = c('epidemic')) %>% 
         filter(!is.na(season)) %>% # remove non-real epidemics
         mutate(epidemic = paste0("Season ", epidemic)) %>% 
-        group_by(iteration, epidemic, season, name) %>% 
+        group_by(iteration, epidemic, season, loglikelihood, name) %>% 
         summarise(value = mean(value, na.rm = T)) %>% 
         filter(value != -Inf) %>% 
+        mutate(value = value/loglikelihood) %>% 
         mutate(name = gsub('_',' ', name)) %>% 
         group_by(iteration, epidemic, season) %>% mutate(tot_value = sum(value)) %>% 
         ggplot() +
@@ -1416,6 +1418,10 @@ plot_trace <- function(var, filtered = F){
       epid_pars_joining <- epid_pars_joining %>% 
         select(!c(subtype, epidemic_of_season)) %>% unique()
       
+      range_data <- c(data[, get(var)], (priors_d %>% 
+                        select(!index) %>% unique() %>% 
+                        filter(variable == var, y > 1e-20))$x)
+      
       p <- data %>% select(iteration, epidemic, chain, job, !!!syms(var)) %>%
         pivot_longer(!c(iteration,epidemic,chain, job)) %>%
         left_join(epid_pars_joining, by = c('epidemic','name')) %>% 
@@ -1429,6 +1435,7 @@ plot_trace <- function(var, filtered = F){
         scale_alpha_manual(values = c(1,0)) +
         facet_grid(.~season) +
         theme_lg() + labs(y = var_label) +
+        ylim(c(min(range_data), max(range_data))) + 
         theme(legend.position = 'none') + labs(x = 'Iteration (1000s)')
       
       # remove seasons unless plotting IGPR/IHR
@@ -1443,7 +1450,8 @@ plot_trace <- function(var, filtered = F){
           theme_lg() + coord_flip() + labs(x='',y='') +
           scale_fill_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
           scale_color_manual(values = c('#993955','#AE76A6','#A3C3D9')) +
-          facet_grid(.~facet) +
+          facet_grid(.~facet) + 
+          xlim(c(min(range_data), max(range_data))) + 
           theme(axis.title=element_blank(),
                 axis.text=element_blank(),
                 axis.ticks.x=element_blank(),
@@ -1460,6 +1468,7 @@ plot_trace <- function(var, filtered = F){
                     fill = '#FFADC6') +
           theme_lg() + coord_flip() + labs(x='',y='') +
           facet_grid(.~facet) +
+          xlim(c(min(range_data), max(range_data))) + 
           theme(axis.title=element_blank(),
                 axis.text=element_blank(),
                 axis.ticks.x=element_blank(),

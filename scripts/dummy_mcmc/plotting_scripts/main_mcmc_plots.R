@@ -14,7 +14,8 @@ width_saver <- 4*n_distinct(mcmc_samples_filtered_burned$epidemic)*ceiling(lengt
 height_saver <- 5*nrow_tf
 ggsave(filename = gsub('data/mcmc_posteriors.rds',figure_filename('fitted_filtered_traces'),.args[length(.args)]), 
        plot = tf,
-       width = width_saver, height = height_saver)
+       width = width_saver, height = height_saver, 
+       limitsize = FALSE)
 
 #### PLOT LOG-LIKELIHOOD #### 
 
@@ -30,7 +31,7 @@ log_likelihood_plot <- plot_trace('logposterior'); suppressWarnings(log_likeliho
 ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('fitted_likelihood'),.args[length(.args)]), 
        width = 12, height = 10)
 
-## COVERAGE TABLE ##
+#### COVERAGE ####
 
 interval_width <- 0.95
 
@@ -43,7 +44,7 @@ coverage_tab <- mcmc_samples_filtered_burned %>%
                                          median_posterior = quantile(value, 0.5)) %>% 
   left_join(epid_pars %>% rename(true_value = value) %>% 
             select(epidemic, joining_name, true_value) %>% 
-              rename(name = joining_name), by = c('epidemic','name')) %>% 
+              rename(name = joining_name) %>% unique(), by = c('epidemic','name')) %>% 
   ungroup() %>% 
   mutate(in_interval = ((true_value >= lower) & (true_value <= upper))) %>% drop_na() %>% 
   mutate(epidemic_of_season = suppressWarnings(case_when(substr(name, nchar(name) - 1, nchar(name)) %in% c("_1","_2") ~ 
@@ -52,13 +53,55 @@ coverage_tab <- mcmc_samples_filtered_burned %>%
   left_join(subtype_seasons, by = c('epidemic','epidemic_of_season')) %>% 
   mutate(subtype = suppressWarnings(case_when(substr(name, nchar(name) - 1, nchar(name)) %in% c("_1","_2") ~ subtype,
                                               T ~ "-"))) %>% 
-  mutate(name = gsub('_1|_2','',name), interval = paste0('(',round(lower,3), ', ', round(upper,3),')'),
-         median_posterior = round(median_posterior, 3)) %>% 
+  mutate(name = gsub('_1|_2','',name), interval = paste0('(',round(lower,4), ', ', round(upper,4),')'),
+         median_posterior = round(median_posterior, 4),
+         true_value = round(true_value, 4)) %>% 
   select(season, subtype, name, true_value, median_posterior, interval, in_interval) %>% 
   arrange(season, subtype, name) %>% unique()
 
 write_csv(coverage_tab, 
-          gsub('.rds','_coverage.csv',.args[length(.args)]))
+          file = gsub('data/mcmc_posteriors.rds',gsub('.png','.csv',figure_filename('coverage')),.args[length(.args)]))
+
+library('viridis')
+
+coverage_plot_data <- mcmc_samples_filtered_burned %>% 
+  select(!c(job,chain,iteration)) %>% select(!contains('log')) %>% select(!contains('likelihood')) %>% 
+  pivot_longer(!epidemic) %>% drop_na() %>% 
+  filter(name %in% posterior_cols) %>% 
+  left_join(epid_pars %>% rename(true_value = value) %>% 
+              select(epidemic, joining_name, true_value) %>% 
+              rename(name = joining_name) %>% unique(), by = c('epidemic','name')) %>% 
+  group_by(epidemic, name, true_value) %>% summarise(n = n(), median = median(value), 
+                                      n_over_true = sum(value >= true_value),
+                                      n_lesst_true = sum(value < true_value)) %>% 
+  ungroup() %>% mutate(perc_cri = case_when(true_value >= median ~ 1 - (2*n_over_true/n),
+                                            true_value < median ~ 1 - (2*n_lesst_true/n))) %>% 
+  filter(perc_cri != -1) %>% # remove any true values
+  mutate(perc_cri = 100*perc_cri, perc_cri_cat = cut(perc_cri, breaks = c(0, 10, 30, 50, 75, 95, 100))) %>% 
+  mutate(variable_type = case_when(name %like% 'susceptibility' ~ 'Susceptibility',
+                                   name %like% 'transmissibility' ~ 'Transmissibility',
+                                   name %like% 'Reff' ~ 'Reff',
+                                   name %like% 'imd_spline' ~ 'IMD Spline',
+                                   name %like% 'secondary' ~ 'IHR',
+                                   name %like% 'primary' ~ 'IGPR'))  
+
+coverage_plot_func <- function(var_type){
+  coverage_plot_data %>% filter(variable_type == var_type) %>%
+    mutate(name = gsub('_epid', '\nepid', gsub('rate_','rate\n',name))) %>% 
+    ggplot() + 
+    geom_tile(aes(epidemic, name, fill = perc_cri_cat), show.legend=TRUE) + 
+    labs(x = 'Season', y='', fill='') +
+    facet_grid(. ~ variable_type) +
+    theme_lg() + scale_fill_manual(values = c('#5C0029','#A23E48','#FF3C38','#FF8C42','#FFF275','#6699CC'),
+                                   drop = FALSE)
+}
+  
+cov_plots <- map(.x = unique(coverage_plot_data$variable_type),
+                 .f = coverage_plot_func)
+
+patchwork::wrap_plots(cov_plots) + plot_layout(guides = 'collect')
+ggsave(gsub('data/mcmc_posteriors.rds',figure_filename('coverage'),.args[length(.args)]), 
+       width = 16, height = 8)
 
 ## PLOT RISK RATIOS ##
 

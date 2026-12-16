@@ -24,10 +24,6 @@ source(file.path('scripts','dummy_mcmc','mcmc_functions.R'))
 
 set.seed(60)
 
-figure_filename <- function(string){
-  paste0('figures/dummy_mcmc/parameters/',string,'.png')
-}
-
 #### LOAD DATA ####
 
 ## read in population data
