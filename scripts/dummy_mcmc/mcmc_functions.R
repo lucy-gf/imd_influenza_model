@@ -770,7 +770,7 @@ run_mcmc_inference <- function(
   # set up priors and lower/upper bounds
   {
   # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
-  beta_constrainer <- 10
+  beta_constrainer <- 200
   prim_beta  <- if(primary_fitted){
     beta_pars(initial_parameters[which(grepl('primary_care',names(parameters_to_fit)[parameters_to_fit]))[1]], beta_constrainer)
     }else{
@@ -1111,7 +1111,7 @@ make_priors <- function(){
     # set up priors and lower/upper bounds
     {
       # IGPR and IHR centred roughly around the crude estimates (based on attack rate etc.)
-      beta_constrainer <- 1000
+      beta_constrainer <- 200
       prim_beta  <- beta_pars(
         (est_health_ratios %>% filter(index == season))$prim,
         beta_constrainer)
@@ -1360,21 +1360,22 @@ plot_trace <- function(var, filtered = F){
       delta <- data.frame(delta)
       
       p2 <- data %>% select(iteration, epidemic, chain,
-                      loglikelihood, logprior, gp_likelihood, hospital_likelihood,
+                            logposterior, logprior, gp_likelihood, hospital_likelihood,
                       subtype_likelihood) %>%
-        pivot_longer(!c(iteration,epidemic,chain,loglikelihood)) %>%
+        pivot_longer(!c(iteration,epidemic,chain,logposterior)) %>%
         left_join(epid_pars_joining, by = c('epidemic')) %>% 
         filter(!is.na(season)) %>% # remove non-real epidemics
         mutate(epidemic = paste0("Season ", epidemic)) %>% 
-        group_by(iteration, epidemic, season, loglikelihood, name) %>% 
-        summarise(value = mean(value, na.rm = T)) %>% 
+        group_by(iteration, epidemic, season, logposterior, name) %>% 
+        summarise(value = mean(value, na.rm = T),
+                  logposterior = mean(logposterior, na.rm = T)) %>% 
         filter(value != -Inf) %>% 
-        mutate(value = value/loglikelihood) %>% 
+        # mutate(value = value/logposterior) %>% 
         mutate(name = gsub('_',' ', name)) %>% 
         group_by(iteration, epidemic, season) %>% mutate(tot_value = sum(value)) %>% 
         ggplot() +
         geom_bar(aes(iteration/1000, y = value/tot_value, fill = name),
-                 position = 'fill', stat = 'identity', width = 0.5) +
+                 position = 'stack', stat = 'identity', width = 0.5) +
         # geom_line(aes(iteration/1000, y = -value/min(value), 
                       # group = name, lty = name)) +
         scale_fill_manual(values = c('#157145','#57A773','#1C2541','#9BD1E5')) +

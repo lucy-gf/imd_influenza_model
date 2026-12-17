@@ -329,7 +329,64 @@ plot_epid_data <- function(epids){
 }
 
 
+#### FUNCTION TO COMPARE TWO SCENARIOS ####
 
+comparison_func <- function(string_A,
+                            string_B,
+                            comp_method){
+  
+  list_A <- readRDS(paste0("output/data/evaluation_data_", comp_method, "_", string_A, ".rds"))
+  list_B <- readRDS(paste0("output/data/evaluation_data_", comp_method, "_", string_B, ".rds"))
+  
+  true_A <- list_A[[1]][[2]]
+  true_B <- list_B[[1]][[2]]
+  
+  post_A <- list_A[[2]]
+  post_B <- list_B[[2]]
+  
+  ## aggregate, merge
+  true_agg_A <- true_A %>% 
+    group_by(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop) %>% 
+    summarise(infections = sum(infections),
+              primary_care = sum(expected_primary),
+              secondary_care = sum(expected_secondary)) %>% 
+    pivot_longer(!c(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop)) %>% 
+    rename(value_A = value)
+  
+  true_agg_B <- true_B %>% 
+    group_by(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop) %>% 
+    summarise(infections = sum(infections),
+              primary_care = sum(expected_primary),
+              secondary_care = sum(expected_secondary)) %>% 
+    pivot_longer(!c(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop)) %>% 
+    rename(value_B = value)
+  
+  true_comp <- true_agg_A %>% left_join(true_agg_B, 
+                                        by = colnames(true_agg_B)[colnames(true_agg_B) != 'value_B']) %>% 
+    rename(outcome = name)
+  
+  post_agg_A <- post_A %>% 
+    group_by(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop) %>% 
+    summarise(infections = sum(infections),
+              primary_care = sum(expected_primary),
+              secondary_care = sum(expected_secondary)) %>% 
+    pivot_longer(!c(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop)) %>% 
+    rename(value_A = value)
+  
+  post_agg_B <- post_B %>% 
+    group_by(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop) %>% 
+    summarise(infections = sum(infections),
+              primary_care = sum(expected_primary),
+              secondary_care = sum(expected_secondary)) %>% 
+    pivot_longer(!c(matrix_row, epidemic, subtype, age_grp, imd_quintile, pop)) %>% 
+    rename(value_B = value)
+  
+  post_comp <- post_agg_A %>% left_join(post_agg_B, by = colnames(post_agg_B)[colnames(post_agg_B) != 'value_B']) %>% 
+    rename(outcome = name)
+  
+  return(list(true_comp, post_comp))
+  
+}
 
 
 

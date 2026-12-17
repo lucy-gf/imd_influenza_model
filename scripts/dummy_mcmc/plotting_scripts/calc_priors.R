@@ -37,6 +37,15 @@ demography <- vaccinated_data_seasonal_no_rep %>%
   select(age_grp, imd_quintile, risk_level, population, risk_proportion) %>% 
   arrange(desc(risk_level), imd_quintile, age_grp)
 
+imd_age_pop_reg <- readRDS(file.path("data", "inputs", "imd_age_pop.rds"))
+age_labels <- unique(imd_age_pop_reg$age_grp)
+imd_age_pop <- imd_age_pop_reg %>% 
+  group_by(age_grp, imd_quintile) %>% 
+  summarise(pop = sum(pop))
+imd_age_pop$age_grp <- factor(imd_age_pop$age_grp, levels = age_labels)
+imd_age_pop <- imd_age_pop %>% 
+  arrange(imd_quintile, age_grp)
+
 est_attack_rate <- 0.15
 est_health_ratios <- surveillance_data %>% 
   left_join(known_pars$proportion_observed,
@@ -44,7 +53,7 @@ est_health_ratios <- surveillance_data %>%
   group_by(index) %>% 
   summarise(primary = sum(primary_care/OS_COVERAGE),
             secondary = sum(secondary_care/OS_COVERAGE)) %>% 
-  mutate(pop = sum(demography$population)) %>% 
+  mutate(pop = sum(imd_age_pop$pop)) %>% 
   group_by(index) %>% 
   summarise(prim = sum(primary/(pop*est_attack_rate)),
             sec = sum(secondary/(pop*est_attack_rate)))

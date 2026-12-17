@@ -219,7 +219,7 @@ est_health_ratios <- surveillance_data %>% filter(index == i) %>%
   ungroup() %>% 
   summarise(primary = sum(primary_care/OS_COVERAGE),
             secondary = sum(secondary_care/OS_COVERAGE)) %>% 
-  mutate(pop = sum(demography$population)) %>% 
+  mutate(pop = sum(imd_age_pop$pop)) %>% 
   summarise(prim = sum(primary/(pop*est_attack_rate)),
             sec = sum(secondary/(pop*est_attack_rate)))
 
